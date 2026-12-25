@@ -1,0 +1,209 @@
+import json
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import asdict
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..enums import TimeRange
+from ..exceptions import ItemNotFoundError, WttdError
+from ..types import Item, PricePoint
+from ..utils import fold
+
+if TYPE_CHECKING:
+    from ..client import WttdClient
+
+# An unknown name is not asked about again for this many seconds.
+_UNKNOWN_TTL = 600.0
+
+_log = logging.getLogger("wttd.prices")
+
+
+class PriceBook:
+    """
+    Cached item prices, each with the time it was fetched.
+
+    A price younger than ``max_age`` is used without asking the website. An
+    older one is fetched again; if that fails it is still returned, and
+    :meth:`is_stale` tells so. One instance can be shared between threads.
+
+    :param client: Client used to fetch prices.
+    :param path: JSON file to keep the prices in between runs.
+    :param clock: Source of the current time in seconds since the epoch.
+
+    **Usage**
+
+    .. code-block:: python
+
+        from wttd import PriceBook, WttdClient
+
+        with WttdClient() as wttd:
+            prices = PriceBook(wttd)
+            item = prices.find("BTR-80", max_age=3600)
+            print(item.value, prices.is_stale(item, max_age=3600))
+    """
+
+    def __init__(
+        self,
+        client: "WttdClient",
+        path: str | os.PathLike[str] | None = None,
+        *,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._client = client
+        self._path = Path(path) if path else None
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._items: dict[str, tuple[Item, float]] = {}
+        self._unknown: dict[str, tuple[float, list[str]]] = {}
+        self._load()
+
+    def find(self, reference: str | Item, max_age: float) -> Item:
+        """
+        Get an item by its exact name or id, without similar matches.
+
+        :param reference: Name or id; an :class:`~wttd.Item` is returned as is.
+        :param max_age: Seconds after which the price is fetched again.
+        :return: The item, possibly stale if the website cannot be asked.
+        :raises ItemNotFoundError: If the website has no such item.
+        :raises WttdError: If it cannot be asked and nothing is cached.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import PriceBook, WttdClient
+
+            with WttdClient() as wttd:
+                print(PriceBook(wttd).find("BTR-80", max_age=600).raw_value)
+        """
+        if isinstance(reference, Item):
+            return reference
+        key = fold(reference)
+        with self._lock:
+            entry = self._items.get(key)
+            if entry and self._clock() - entry[1] <= max_age:
+                return entry[0]
+            missing = self._unknown.get(key)
+            if missing and self._clock() - missing[0] <= _UNKNOWN_TTL:
+                raise ItemNotFoundError(reference, missing[1])
+        try:
+            results = self._client.search(entry[0].name if entry else reference)
+        except WttdError:
+            if entry:
+                return entry[0]
+            raise
+        with self._lock:
+            self._store(results)
+            for item in results:
+                if key in (fold(item.name), fold(item.id)):
+                    return item
+            similar = [item.name for item in results]
+            self._unknown[key] = (self._clock(), similar)
+            self._items.pop(key, None)
+        raise ItemNotFoundError(reference, similar)
+
+    def is_stale(self, item: Item, max_age: float) -> bool:
+        """
+        Whether the cached price of an item is older than ``max_age`` seconds.
+
+        :param item: An item returned by :meth:`find`.
+        :param max_age: Oldest acceptable age in seconds.
+        :return: ``False`` for an item this book has never held.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import PriceBook, WttdClient
+
+            with WttdClient() as wttd:
+                prices = PriceBook(wttd)
+                item = prices.find("BTR-80", max_age=600)
+                print(prices.is_stale(item, max_age=600))
+        """
+        with self._lock:
+            entry = self._items.get(fold(item.name))
+            return entry is not None and self._clock() - entry[1] > max_age
+
+    def load(self, names: Iterable[str], max_age: float) -> list[str]:
+        """
+        Fetch prices ahead of time, so that trades do not wait for them.
+
+        Call it at start and every so often, for your inventory and wishlist.
+
+        :param names: Item names; those cached and young enough are skipped.
+        :param max_age: Seconds after which a price is fetched again.
+        :return: The names the website does not know.
+        :raises WttdError: If the website cannot be asked and nothing is cached.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import PriceBook, WttdClient
+
+            with WttdClient() as wttd:
+                unknown = PriceBook(wttd).load(["BTR-80", "Money"], max_age=600)
+                print(unknown)
+        """
+        unknown = []
+        for name in names:
+            try:
+                self.find(name, max_age)
+            except ItemNotFoundError:
+                unknown.append(name)
+        return unknown
+
+    def history(self, item: Item) -> list[PricePoint]:
+        """
+        Get the whole price history of an item from the website.
+
+        :param item: The item.
+        :return: Price points, the oldest first.
+        :raises WttdError: If the website cannot be asked.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import PriceBook, WttdClient
+
+            with WttdClient() as wttd:
+                prices = PriceBook(wttd)
+                print(len(prices.history(prices.find("BTR-80", max_age=600))))
+        """
+        return self._client.price_history(item, TimeRange.ALL)
+
+    def _store(self, items: list[Item]) -> None:
+        now = self._clock()
+        for item in items:
+            self._items[fold(item.name)] = self._items[fold(item.id)] = (item, now)
+            self._unknown.pop(fold(item.name), None)
+        if self._path and items:
+            self._save(self._path)
+
+    def _save(self, path: Path) -> None:
+        unique = {item.id: (item, at) for item, at in self._items.values()}
+        rows = [{**asdict(item), "fetched_at": at} for item, at in unique.values()]
+        draft = path.with_name(path.name + ".tmp")
+        try:
+            draft.write_text(json.dumps(rows), encoding="utf-8")
+            os.replace(draft, path)
+        except OSError as error:
+            _log.warning("Could not save prices to %s: %s", path, error)
+
+    def _load(self) -> None:
+        if not self._path or not self._path.exists():
+            return
+        try:
+            for row in json.loads(self._path.read_text(encoding="utf-8")):
+                at = float(row.pop("fetched_at"))
+                item = Item(**row)
+                self._items[fold(item.name)] = self._items[fold(item.id)] = (item, at)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            _log.warning("Ignoring the price file %s: %s", self._path, error)
+            self._items.clear()

@@ -1,7 +1,7 @@
-from .methods import PriceMethods, QuoteMethods, TradeMethods
+from .methods import DecisionMethods, QuoteMethods
 
 
-class WttdClient(PriceMethods, TradeMethods, QuoteMethods):
+class WttdClient(DecisionMethods, QuoteMethods):
     """
     Read-only client for `wttd.trade <https://wttd.trade>`_.
 
@@ -20,6 +20,8 @@ class WttdClient(PriceMethods, TradeMethods, QuoteMethods):
     :meth:`recent_updates`   Recently repriced items
     :meth:`watch_updates`    Follow price changes as they happen
     :meth:`evaluate_trade`   Judge a trade like the website does
+    :meth:`decide_trade`     Accept or decline under your own rules
+    :meth:`suggest_offer`    Pick what to offer from your inventory
     :meth:`quote`            Quote from the home page
     ======================== =========================================
 

@@ -34,9 +34,11 @@ All of these must pass; CI runs the same checks. With the pip setup, leave out
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
+uv run python -m unittest
 ```
 
-Then try your change from the command line, for example `uv run wttd top`.
+Tests must not contact wttd.trade. Then try your change from the command line,
+for example `uv run wttd top`.
 
 ## Project layout
 
@@ -45,12 +47,15 @@ src/wttd/
 ├── client/         WttdClient
 │   └── methods/    API methods, one file per group
 ├── types/          data returned by the client
-├── enums/          Currency, TimeRange, Verdict
+├── enums/          Action, Currency, Reason, TimeRange, Verdict
 ├── exceptions/     error hierarchy
 ├── network/        HTTP requests, pacing, retries, cache
 ├── parsers/        JSON to types
-├── utils/          trade calculator
-└── cli/            the wttd command
+├── utils/          trade calculator, decision rules, offer builder
+├── trading/        judge, price cache, trade bot
+├── cli/            the wttd command
+└── jsonapi.py      trade requests as JSON
+tests/              offline tests with a fake website
 ```
 
 ## Documentation style
@@ -63,4 +68,4 @@ Modules do not have their own docstrings.
 ## Guidelines
 
 - Keep one change per pull request and add a line to [CHANGELOG.md](CHANGELOG.md).
-- The client is read-only by design.
+- wttd only reads the website and never touches the game.
