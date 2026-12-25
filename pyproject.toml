@@ -1,0 +1,67 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wttd-client"
+dynamic = ["version"]
+description = "Unofficial typed Python client and CLI for wttd.trade (War Tycoon Trading Database)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["wttd", "war-tycoon", "roblox", "trading", "api-client"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = [
+    "requests>=2.32,<3",
+    "urllib3>=2,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/c0ll1sion/wttd"
+Issues = "https://github.com/c0ll1sion/wttd/issues"
+Changelog = "https://github.com/c0ll1sion/wttd/blob/main/CHANGELOG.md"
+"WTTD website" = "https://wttd.trade"
+
+[project.scripts]
+wttd = "wttd.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15",
+    "ruff>=0.9",
+    "types-requests",
+]
+
+[tool.hatch.version]
+path = "src/wttd/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wttd"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "RUF", "SIM", "UP", "W"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]
