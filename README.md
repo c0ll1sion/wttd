@@ -15,7 +15,8 @@ Unofficial Python client, CLI and trade bot logic for [wttd.trade](https://wttd.
 </div>
 
 ```console
-$ wttd trade --give "B-1R Regional" --give "Leopard 2A-RC" --give "LAV-AD" --receive "F-35G Lightning II"
+$ wttd trade --give "B-1R Regional" --give "Leopard 2A-RC" --give "LAV-AD" \
+             --receive "F-35G Lightning II"
 give     4487
 receive  5100
 profit   +613 (+13.7%)
