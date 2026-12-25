@@ -6,6 +6,7 @@ from functools import partial
 from ..enums import Action, Reason
 from ..exceptions import ItemNotFoundError
 from ..types import (
+    TRADE_SLOTS,
     Decision,
     Item,
     ItemRef,
@@ -31,10 +32,10 @@ from ..utils import (
     split_penalty,
     too_many_skins,
     typical_price,
+    unwanted_kind,
 )
 
 _USUAL_PERIOD = timedelta(days=30)
-_MAX_OFFER_ITEMS = 50
 # Prices this close, as a share of what you receive, count as equal.
 _SAME_PRICE = 0.02
 
@@ -68,6 +69,17 @@ def _signature(offer: Sequence[tuple[str, int]]) -> _Signature:
     return frozenset((fold(name), count) for name, count in offer)
 
 
+def _count(candidate: Candidate) -> int:
+    return sum(quantity for _, quantity in candidate.items)
+
+
+def _stacking(candidate: Candidate) -> tuple[bool, int, int]:
+    # Lower is better: not one pile of a single item, then the most extra
+    # copies, then fewer items.
+    units, kinds = _count(candidate), len(candidate.items)
+    return kinds == 1 and units > 1, kinds - units, units
+
+
 def _problem(*lookups: _Lookup) -> Decision | None:
     # What cannot be priced is for a person to judge, never counted as 0.
     for reason, attribute in (
@@ -90,6 +102,11 @@ def _composition(incoming: _Lookup, rules: TradeRules) -> Decision | None:
     avoided = tuple(i.name for i, _ in incoming.side if _named(i, rules.avoid))
     if avoided:
         return _refuse(reason=Reason.BLOCKED_ITEM, items=avoided)
+    kinds = [(unwanted_kind(i, rules), i.name) for i, _ in incoming.side]
+    for reason, _ in kinds:
+        if reason:
+            names = tuple(name for other, name in kinds if other is reason)
+            return _refuse(reason=reason, items=names)
     if rules.reject_junk:
         junk = tuple(i.name for i, _ in incoming.side if is_junk(i, rules))
         if junk:
@@ -101,15 +118,11 @@ def _composition(incoming: _Lookup, rules: TradeRules) -> Decision | None:
 
 
 def _counted(receiving: _Side, rules: TradeRules) -> _Side:
-    # With a wishlist item on offer, only what was wished for has a value.
+    # With a wishlist item on offer, only what was wished for has a value, every
+    # copy of it.
     if rules.count_unwanted_items:
         return receiving
-    wishes = {fold(name): wish for name, wish in rules.wishlist.items()}
-    wished = []
-    for item, quantity in receiving:
-        wish = wishes.get(fold(item.name)) or wishes.get(fold(item.id))
-        if wish:
-            wished.append((item, min(quantity, wish.quantity)))
+    wished = [(i, n) for i, n in receiving if _named(i, rules.wishlist)]
     return wished or receiving
 
 
@@ -273,7 +286,6 @@ class Judge:
         *,
         receive_medals: int = 0,
         rules: TradeRules | None = None,
-        max_items: int = 18,
         tried: Sequence[Offer] = (),
         escalate: bool = True,
         loss_budget: float | None = None,
@@ -285,12 +297,11 @@ class Judge:
         :param receive: What you want for it.
         :param receive_medals: Medals on the other side.
         :param rules: Your settings.
-        :param max_items: Slots of the trade window, counting every unit.
         :param tried: Offers already made, oldest first. They are not repeated.
         :param escalate: Give at least as much as the last offer in ``tried``.
         :param loss_budget: The most this trade may lose, if limited.
         :return: ``offer`` with the items in ``give``, or a refusal.
-        :raises ValueError: If a quantity or ``max_items`` is out of range.
+        :raises ValueError: If a quantity is out of range.
         :raises WttdError: If a price cannot be obtained at all.
 
         **Usage**
@@ -308,8 +319,6 @@ class Judge:
         check_offer(receive.values(), receive_medals)
         if any(quantity < 0 for quantity in inventory.values()):
             raise ValueError("inventory quantities must not be negative")
-        if not 1 <= max_items <= _MAX_OFFER_ITEMS:
-            raise ValueError(f"max_items must be between 1 and {_MAX_OFFER_ITEMS}")
         if not receive and not receive_medals:
             return _refuse(reason=Reason.EMPTY_OFFER)
         incoming = self._lookup(receive)
@@ -324,13 +333,18 @@ class Judge:
         previous = appraise([(i, n) for i, n in made[-1] if i.value]) if made else None
 
         received = appraise(counted, receive_medals)
+        floor = received * 100 / (100 + rules.start_profit_percent)
+        # Extra copies of a wish are only taken if you can pay for all of them.
+        copies = any(n > 1 and _named(i, rules.wishlist) for i, n in counted)
+        if copies and sum((s.item.value or 0) * s.spare for s in stock) < floor:
+            return _refuse(reason=Reason.NOT_ENOUGH, skipped=skipped)
         limit = self._limit(stock, counted, received, rules, loss_budget)
         paying: list[tuple[Candidate, Decision]] = []
         # For a vehicle, skins only fill a gap: the same limits as for theirs.
         for_vehicle = rules.limit_skins and any(not is_skin(i) for i, _ in counted)
         # After refusals, more offers of each price are needed to find a new one.
         variety = len(seen) + 2 if seen else 1
-        offers = candidate_offers(stock, limit, max_items, variety, for_vehicle)
+        offers = candidate_offers(stock, limit, TRADE_SLOTS, variety, for_vehicle)
         for candidate in offers:
             units = sum(quantity for _, quantity in candidate.items)
             if for_vehicle and too_many_skins(candidate.skins, units, rules):
@@ -350,7 +364,6 @@ class Judge:
         most = received * 100 / (100 + max(0.0, rules.min_profit_percent))
         least = most * rules.min_offer_percent / 100
         paying = [p for p in paying if p[0].value >= least]
-        floor = received * 100 / (100 + rules.start_profit_percent)
         if escalate and previous is not None:
             # After a refusal: as much as before or a little more, never less.
             paying = [p for p in paying if p[0].value >= previous]
@@ -446,22 +459,40 @@ class Judge:
         received: float,
     ) -> tuple[Candidate, Decision]:
         # The cheapest offer that is still worth making: skins only if needed,
-        # then duplicates before last copies, then fewer items.
+        # then duplicates before last copies. At about that price, several
+        # copies of an item are better than all different ones.
         band = max(1.0, received * _SAME_PRICE)
-
-        def count(candidate: Candidate) -> int:
-            return sum(quantity for _, quantity in candidate.items)
 
         enough = [p for p in paying if p[0].value >= floor]
         if enough:
-            return min(
+            best, _ = min(
                 enough,
                 key=lambda p: (
                     p[0].skins,
                     int(p[0].value / band),
                     -p[0].skin_value,
                     p[0].last_copies,
-                    count(p[0]),
+                    _count(p[0]),
+                    p[0].value,
+                    p[1].give_demand or 0,
+                ),
+            )
+            # Paying a little more for that must not turn into a loss.
+            most = min(best.value + band, max(best.value, received))
+            alike = [
+                p
+                for p in enough
+                if p[0].value <= most
+                and p[0].skins <= best.skins
+                and p[0].last_copies <= best.last_copies
+            ]
+            return min(
+                alike,
+                key=lambda p: (
+                    p[0].skins,
+                    -p[0].skin_value,
+                    p[0].last_copies,
+                    _stacking(p[0]),
                     p[0].value,
                     p[1].give_demand or 0,
                 ),
@@ -474,7 +505,7 @@ class Judge:
             key=lambda p: (
                 p[0].skins,
                 p[0].last_copies,
-                count(p[0]),
+                _stacking(p[0]),
                 -p[0].value,
                 p[1].give_demand or 0,
             ),

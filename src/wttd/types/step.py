@@ -37,4 +37,10 @@ class Step:
     give: Mapping[str, int] = field(default_factory=dict, hash=False)
     """Items to place, for :attr:`~wttd.Command.PLACE`."""
     decision: Decision | None = None
-    """The judgement behind the step, if the window was judged."""
+    """
+    The judgement behind the step, if the window was judged. For
+    :attr:`~wttd.Command.ADVISE` it is about your side as it stands, or, with
+    your side empty, why there are no options.
+    """
+    options: tuple[Decision, ...] = ()
+    """What you could give, best first, for :attr:`~wttd.Command.ADVISE`."""

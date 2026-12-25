@@ -12,6 +12,7 @@ from .rules import (
     split_penalty,
     too_many_skins,
     typical_price,
+    unwanted_kind,
 )
 
 __all__ = [
@@ -31,4 +32,5 @@ __all__ = [
     "split_penalty",
     "too_many_skins",
     "typical_price",
+    "unwanted_kind",
 ]

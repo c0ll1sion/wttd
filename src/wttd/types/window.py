@@ -1,6 +1,9 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+# The game's cells on one side of the trade window. Copies of an item share one.
+TRADE_SLOTS = 12
+
 
 @dataclass(frozen=True, slots=True)
 class TradeWindow:

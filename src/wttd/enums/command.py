@@ -31,6 +31,11 @@ class Command(StrEnum):
     """Confirm with :meth:`~wttd.TradeBot.confirm`, then press ready."""
     ASK_USER = "ask_user"
     """Tell the user and pass the answer to :meth:`~wttd.TradeBot.review`."""
+    ADVISE = "advise"
+    """
+    Show the user :attr:`~wttd.Step.options` and the verdict, and leave every
+    move to them. Only for trades you were asked into.
+    """
     DECLINE = "decline"
     """Decline the trade."""
     IDLE = "idle"

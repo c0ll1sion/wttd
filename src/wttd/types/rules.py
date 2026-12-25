@@ -32,7 +32,7 @@ _NOT_NEGATIVE = (
 )
 _OPTIONAL = ("max_loss_value",)
 _LIMITS = ("max_profit_percent", "max_price_swing_percent")
-_NAME_LISTS = ("keep", "avoid")
+_NAME_LISTS = ("keep", "avoid", "accept_rarities", "accept_types")
 
 
 def _is_number(value: object) -> bool:
@@ -81,6 +81,11 @@ class TradeRules:
     :param keep: Names of items never to give away.
     :param reserve: How many of an item you keep, as ``{name: count}``.
     :param avoid: Names of items never to receive.
+    :param accept_rarities: The only rarities to receive, such as ``["Mythic"]``;
+        empty accepts all. Wishlist items are always accepted.
+    :param accept_types: The only sections to receive from: ``vehicles``,
+        ``weapons``, ``skins``; empty accepts all. Wishlist items are always
+        accepted.
     :param reject_junk: Decline any offer that would give you junk.
     :param junk_value_below: Junk is worth less than this many medals.
     :param junk_demand_below: Junk has a demand below this.
@@ -137,6 +142,8 @@ class TradeRules:
     keep: Collection[str] = frozenset()
     reserve: Mapping[str, int] = field(default_factory=dict, hash=False)
     avoid: Collection[str] = frozenset()
+    accept_rarities: Collection[str] = frozenset()
+    accept_types: Collection[str] = frozenset()
     reject_junk: bool = True
     junk_value_below: float = 50.0
     junk_demand_below: float = 2.0
@@ -187,7 +194,7 @@ class TradeRules:
                 or not isinstance(value, Collection)
                 or not all(isinstance(entry, str) for entry in value)
             ):
-                raise ValueError(f"{name} must be a list of item names")
+                raise ValueError(f"{name} must be a list of names")
             object.__setattr__(self, name, frozenset(value))
         if not isinstance(self.reserve, Mapping) or not all(
             isinstance(name, str) and type(count) is int and count >= 0

@@ -10,7 +10,7 @@ _TIMES = (
     "request_cooldown",
     "max_price_age",
 )
-_COUNTS = ("max_refusals", "slots", "price_retries")
+_COUNTS = ("max_refusals", "price_retries")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -21,7 +21,6 @@ class BotSettings:
     :param rules: How offers are judged and built.
     :param max_refusals: Refusals after which a player is not asked for that item
         again.
-    :param slots: Item slots on one side of the trade window, counting every unit.
     :param settle_time: Quiet time before a changed window is judged.
     :param item_timeout: How long the other side may take.
     :param review_timeout: How long you may take to decide a ``review``.
@@ -46,7 +45,6 @@ class BotSettings:
 
     rules: TradeRules = field(default_factory=TradeRules)
     max_refusals: int = 3
-    slots: int = 18
     settle_time: float = 2.0
     item_timeout: float = 30.0
     review_timeout: float = 30.0
@@ -67,8 +65,6 @@ class BotSettings:
             value = getattr(self, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"{name} must be a whole number, 0 or more")
-        if not 1 <= self.slots <= 50:
-            raise ValueError("slots must be between 1 and 50")
         if self.max_refusals < 1:
             raise ValueError("max_refusals must be at least 1")
         loss = self.max_session_loss

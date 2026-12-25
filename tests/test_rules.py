@@ -4,7 +4,7 @@ import unittest
 
 from wttd import Action, Reason, TradeRules
 
-from .fakes import Site
+from .fakes import Site, item
 
 ACCEPT, DECLINE, REVIEW = Action.ACCEPT, Action.DECLINE, Action.REVIEW
 
@@ -168,6 +168,46 @@ class Rules(unittest.TestCase):
             {"Heli": 1}, receive, rules=TradeRules(**rules)
         )
         self.assertEqual(decision.trade.received, 5000)
+
+    def test_every_copy_of_a_wish_is_counted(self):
+        rules = TradeRules(wishlist={"F-35G": 1})
+        decision = self.client.decide_trade({"F-35I": 1}, {"F-35G": 2}, rules=rules)
+        self.assertEqual((decision.action, decision.trade.received), (ACCEPT, 10000))
+
+    def test_only_accepted_rarities_are_taken(self):
+        catalogue = [
+            item("Plain", 500),
+            item("Top", 900, rarity="Mythic"),
+            item("Buggy", 100),
+        ]
+        client = Site(catalogue).client()
+
+        def judge(receive, **rules):
+            rules = TradeRules(accept_rarities=["mythic"], **rules)
+            return client.decide_trade({"Buggy": 1}, receive, rules=rules)
+
+        self.assertIs(judge({"Top": 1}).action, ACCEPT)
+        decision = judge({"Top": 1, "Plain": 1})
+        self.assertEqual(
+            (decision.reason, decision.items), (Reason.UNWANTED_RARITY, ("Plain",))
+        )
+        # What you wished for is taken whatever its rarity.
+        self.assertIs(judge({"Plain": 1}, wishlist={"Plain": 1}).action, ACCEPT)
+
+    def test_only_accepted_sections_are_taken(self):
+        self.check(
+            {"Buggy": 1},
+            {"Jet": 1},
+            DECLINE,
+            Reason.UNWANTED_TYPE,
+            accept_types=["weapons"],
+        )
+        self.check(
+            {"Buggy": 1}, {"Rifle": 1}, ACCEPT, Reason.OK, accept_types=["Weapons"]
+        )
+        self.check(
+            {"Buggy": 1}, {"Jet": 1}, ACCEPT, Reason.OK, accept_types=["vehicle"]
+        )
 
 
 if __name__ == "__main__":

@@ -67,7 +67,6 @@ class DecisionMethods(TradeMethods, PriceMethods):
         *,
         receive_medals: int = 0,
         rules: TradeRules | None = None,
-        max_items: int = 18,
         tried: Sequence[Offer] = (),
     ) -> Decision:
         """
@@ -75,8 +74,9 @@ class DecisionMethods(TradeMethods, PriceMethods):
 
         The answer is the cheapest offer still worth making: it asks for at most
         ``rules.start_profit_percent`` profit, uses skins for a vehicle only
-        when needed and gives duplicates before last copies. It never contains
-        ``keep`` or ``wishlist`` items.
+        when needed and gives duplicates before last copies. For up to 2% of
+        what you receive more, it gives several copies instead of all different
+        items. It never contains ``keep`` or ``wishlist`` items.
 
         :param inventory: Everything you own, as ``{item: quantity}``. A
             quantity of 0 is ignored.
@@ -84,12 +84,11 @@ class DecisionMethods(TradeMethods, PriceMethods):
         :param receive_medals: Medals added to the other side.
         :param rules: Your settings; the defaults of :class:`~wttd.TradeRules`
             if omitted.
-        :param max_items: Slots of the trade window, counting every unit.
         :param tried: Offers already refused, oldest first. The next one is not
             among them and gives at least as much as the last.
         :return: :attr:`~wttd.Action.OFFER` with the items in ``give``, or a
             refusal with its reason.
-        :raises ValueError: If a quantity or ``max_items`` is out of range.
+        :raises ValueError: If a quantity is out of range.
         :raises WttdError: If the website cannot be asked.
 
         **Usage**
@@ -109,7 +108,6 @@ class DecisionMethods(TradeMethods, PriceMethods):
             receive,
             receive_medals=receive_medals,
             rules=rules,
-            max_items=max_items,
             tried=tried,
         )
 

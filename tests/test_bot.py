@@ -4,7 +4,7 @@ import json
 import unittest
 from dataclasses import asdict
 
-from wttd import Command, Reason, TradeWindow, Wish
+from wttd import Action, Command, Reason, TradeWindow, Wish
 
 from .fakes import Table
 
@@ -175,6 +175,87 @@ class Flow(unittest.TestCase):
         )
         for key in ("give", "given", "reason", "attempt"):
             self.assertIsNotNone(verdict[key], key)
+
+
+class Copies(unittest.TestCase):
+    def start(self):
+        table = Table()
+        offer = opened(table).give
+        table.settle(offer, {})
+        return table, offer
+
+    def test_every_copy_raises_the_offer(self):
+        table, one = self.start()
+        step = table.settle(one, {"F-35G": 2})
+        self.assertIs(step.command, Command.PLACE, step.reason)
+        self.assertGreaterEqual(table.value(step.give), 10000 / 1.15)
+        self.assertLessEqual(table.value(step.give), 10000)
+        ready = table.settle(step.give, {"F-35G": 2})
+        self.assertEqual(
+            (ready.command, ready.decision.trade.received), (Command.READY, 10000)
+        )
+
+    def test_more_copies_than_you_can_pay_for_are_declined(self):
+        table, one = self.start()
+        step = table.settle(one, {"F-35G": 4})
+        self.assertEqual(
+            (step.command, step.reason), (Command.DECLINE, Reason.NOT_ENOUGH)
+        )
+
+    def test_taking_back_an_extra_copy_is_not_a_refusal(self):
+        table, one = self.start()
+        two = table.settle(one, {"F-35G": 2}).give
+        table.settle(two, {"F-35G": 2})
+        step = table.settle(two, {"F-35G": 1})
+        self.assertEqual((step.command, step.give), (Command.PLACE, one))
+        self.assertNotIn("refusal", [r["event"] for r in table.records])
+
+
+class Incoming(unittest.TestCase):
+    """The other player asked for the trade."""
+
+    def asked(self):
+        table = Table()
+        self.assertIs(table.bot.open("Ann", INVENTORY).command, Command.WAIT)
+        return table
+
+    def test_options_are_shown_and_nothing_is_done(self):
+        step = self.asked().settle({}, {"F-35G": 1})
+        self.assertEqual((step.command, step.give), (Command.ADVISE, {}))
+        self.assertEqual(len({frozenset(o.give.items()) for o in step.options}), 3)
+        for option in step.options:
+            self.assertLessEqual(option.trade.given, 5000)
+
+    def test_your_side_is_judged_but_never_confirmed(self):
+        table = self.asked()
+        mine = table.settle({}, {"F-35G": 1}).options[0].give
+        step = table.settle(mine, {"F-35G": 1})
+        self.assertEqual(
+            (step.command, step.decision.action), (Command.ADVISE, Action.ACCEPT)
+        )
+        window = TradeWindow(mine, {"F-35G": 1})
+        self.assertFalse(table.bot.confirm(step.revision, window))
+
+    def test_anything_but_junk_counts_with_every_copy(self):
+        step = self.asked().settle({}, {"Jet": 3})
+        self.assertEqual(step.options[0].trade.received, 6000)
+
+    def test_junk_gets_no_options_and_no_decline(self):
+        table = self.asked()
+        step = table.settle({}, {"Scrap": 5})
+        self.assertEqual(
+            (step.command, step.reason, step.options),
+            (Command.ADVISE, Reason.JUNK_ITEM, ()),
+        )
+        table.clock.advance(3600)
+        step = table.bot.update(TradeWindow({}, {"Scrap": 5}))
+        self.assertIs(step.command, Command.ADVISE)
+
+    def test_site_down_never_declines(self):
+        table = self.asked()
+        table.site.down = True
+        commands = {table.settle({}, {"Jet": 1}).command for _ in range(5)}
+        self.assertEqual(commands, {Command.WAIT})
 
 
 class Refusals(unittest.TestCase):

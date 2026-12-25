@@ -14,6 +14,7 @@ from .exceptions import (
 from .jsonapi import JsonApi
 from .trading import PriceBook, TradeBot
 from .types import (
+    TRADE_SLOTS,
     BotSettings,
     Decision,
     Item,
@@ -30,6 +31,7 @@ from .types import (
 from .utils import appraise
 
 __all__ = [
+    "TRADE_SLOTS",
     "AccessDeniedError",
     "Action",
     "ApiError",

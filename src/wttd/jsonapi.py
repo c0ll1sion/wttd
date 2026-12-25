@@ -19,7 +19,7 @@ _FIELDS: dict[str, tuple[set[str], set[str]]] = {
     ),
     "suggest": (
         {"inventory", "receive"},
-        {"receive_medals", "settings", "max_items", "tried"},
+        {"receive_medals", "settings", "tried"},
     ),
     "settings": ({"settings"}, set()),
     "load": ({"names"}, {"max_age"}),
@@ -42,8 +42,8 @@ class JsonApi:
     The library behind a JSON interface, for scripts in other languages.
 
     One instance holds one :class:`~wttd.TradeBot` and one
-    :class:`~wttd.PriceBook`, so keep it for the whole session. The README
-    lists the requests.
+    :class:`~wttd.PriceBook`, so keep it for the whole session.
+    ``docs/reference.md`` lists the requests.
 
     :param client: Client used to fetch prices.
     :param prices_file: JSON file to keep prices in between runs.
@@ -140,7 +140,6 @@ class JsonApi:
             receive,
             receive_medals=receive_medals,
             rules=settings.rules,
-            max_items=_count(request.get("max_items", settings.slots), "max_items"),
             tried=[_items(offer, "tried", _MAX_SIDE_NAMES) for offer in tried],
         )
 
@@ -232,6 +231,7 @@ def _step_dict(step: Step) -> dict[str, Any]:
         "targets": list(step.targets),
         "give": dict(step.give),
         "verdict": _decision_dict(step.decision) if step.decision else None,
+        "options": [_decision_dict(option) for option in step.options],
     }
 
 

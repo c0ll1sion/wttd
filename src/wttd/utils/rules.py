@@ -19,6 +19,24 @@ def is_skin(item: Item) -> bool:
     return item.type.startswith("skin")
 
 
+def _section(name: str) -> str:
+    # The website writes both "skins" and "skin" for the same section.
+    return fold(name).removesuffix("s")
+
+
+def unwanted_kind(item: Item, rules: TradeRules) -> Reason | None:
+    """Why the rarity or the section of an item rules it out, if either does."""
+    if {fold(item.name), fold(item.id)} & {fold(name) for name in rules.wishlist}:
+        return None
+    rarities = {fold(rarity) for rarity in rules.accept_rarities}
+    if rarities and fold(item.rarity) not in rarities:
+        return Reason.UNWANTED_RARITY
+    sections = {_section(name) for name in rules.accept_types}
+    if sections and _section(item.type) not in sections:
+        return Reason.UNWANTED_TYPE
+    return None
+
+
 def is_cheap_skin(item: Item, rules: TradeRules) -> bool:
     """A skin too cheap to matter; Legendary and Mythic ones are exempt."""
     return (

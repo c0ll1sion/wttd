@@ -42,6 +42,13 @@ class Api(unittest.TestCase):
             {"wishlist": {}},
         )
 
+    def test_a_trade_you_were_asked_into(self):
+        self.ask(op="settings", settings={"settle_time": 0, "accept_rarities": []})
+        self.ask(op="open", player="Bob", inventory={"Jet": 1, "Truck": 1})
+        step = self.ask(op="update", give=[], receive={"Abrams": 1})
+        self.assertEqual(step["command"], "advise")
+        self.assertEqual(step["options"][0]["give"], {"Jet": 1, "Truck": 1})
+
     def test_prices_can_be_loaded_ahead(self):
         answer = self.ask(op="load", names=["Jet", "No such thing"])
         self.assertEqual(answer, {"unknown": ["No such thing"]})

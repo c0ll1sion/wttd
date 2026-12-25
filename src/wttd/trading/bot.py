@@ -24,6 +24,8 @@ from .price_book import PriceBook
 
 # A trade that needs more offers than this is being played with.
 _MAX_OFFERS = 10
+# How many ways to pay are shown for a trade you were asked into.
+_OPTIONS = 3
 # Refusals that a cheaper offer from the same inventory may solve.
 _PRICE_REASONS = {
     Reason.LOW_PROFIT,
@@ -62,6 +64,11 @@ class _Trade:
     asked: int | None = None
     failures: int = 0
     decision: Decision | None = None
+    # The other player asked for this trade, so the bot only advises.
+    incoming: bool = False
+    options: tuple[Decision, ...] = ()
+    advice: Reason = Reason.OK
+    advised: int | None = None
 
 
 class TradeBot:
@@ -208,7 +215,8 @@ class TradeBot:
         :param player: Name of the other player.
         :param inventory: Everything you own.
         :param target: The item asked for, if you sent the request. Without it
-            the bot waits for the player to put a wishlist item in.
+            the other player asked you: the bot then never places, presses ready
+            or declines, and only answers ``advise`` once they put something in.
         :return: ``place`` with your offer, ``wait`` or ``decline``.
 
         **Usage**
@@ -234,6 +242,7 @@ class TradeBot:
             )
             self._trade = trade
             if target is None:
+                trade.incoming = True
                 return self._step(Command.WAIT, Reason.WAITING_FOR_ITEM)
             trade.targets = self._wanted(trade.rules, {target: 1})
             if not trade.targets:
@@ -424,9 +433,9 @@ class TradeBot:
         return replace(rules, wishlist=missing, keep={*rules.keep, *enough})
 
     def _wanted(self, rules: TradeRules, items: Mapping[str, int]) -> _Wanted:
-        wishes = {fold(name): wish for name, wish in rules.wishlist.items()}
+        wishes = {fold(name) for name in rules.wishlist}
         return {
-            fold(name): (name, min(count, wishes[fold(name)].quantity))
+            fold(name): (name, count)
             for name, count in items.items()
             if fold(name) in wishes and count > 0
         }
@@ -463,7 +472,6 @@ class TradeBot:
                     inventory,
                     {name: 1},
                     rules=rules,
-                    max_items=settings.slots,
                     loss_budget=self._budget(),
                 )
                 affordable[name] = plan.action is Action.OFFER
@@ -483,8 +491,10 @@ class TradeBot:
         if trade.placed and trade.window is not None:
             before = self._wanted(trade.rules, trade.window.receive)
             after = self._wanted(trade.rules, window.receive)
+            most = {fold(n): w.quantity for n, w in trade.rules.wishlist.items()}
             for key, (name, count) in before.items():
-                if after.get(key, ("", 0))[1] < count:
+                # Taking back an extra copy is not a refusal of the item.
+                if after.get(key, ("", 0))[1] < min(count, most[key]):
                     trade.removed[key] = name
         # A change that cancels an approval gets a fresh wait of its own.
         if trade.approved is not None or trade.asked is not None:
@@ -500,6 +510,8 @@ class TradeBot:
         settings = self._settings
         window = trade.window
         assert window is not None
+        if trade.incoming:
+            return self._advise(trade, window, now)
         if trade.approved == trade.revision:
             if now - trade.since > settings.item_timeout:
                 return self._decline(trade, Reason.TIMEOUT)
@@ -526,13 +538,7 @@ class TradeBot:
             return self._retarget(trade, wanted)
 
         if trade.offer is None:
-            if trade.targets:
-                return self._offer(trade, Reason.NO_OFFER)
-            if window.receive or window.receive_medals:
-                return self._decline(trade, Reason.WRONG_ITEM)
-            if expired:
-                return self._decline(trade, Reason.TIMEOUT)
-            return self._step(Command.WAIT, Reason.WAITING_FOR_ITEM)
+            return self._offer(trade, Reason.NO_OFFER)
         if not self._matches(trade, window):
             if expired:
                 return self._decline(trade, Reason.PLACEMENT_FAILED)
@@ -546,6 +552,53 @@ class TradeBot:
         if not wanted:
             return self._decline(trade, Reason.WRONG_ITEM)
         return self._verdict(trade, window, now)
+
+    def _advise(self, trade: _Trade, window: TradeWindow, now: float) -> Step:
+        # Say what could be given, and leave every move to the user.
+        if now - trade.changed_at < self._settings.settle_time:
+            return self._step(Command.WAIT, Reason.SETTLING)
+        if not window.receive and not window.receive_medals:
+            return self._step(Command.WAIT, Reason.WAITING_FOR_ITEM)
+        if trade.advised != trade.revision:
+            self._judge_incoming(trade, window)
+            trade.advised = trade.revision
+            self._record(trade, "advice")
+        return self._step(Command.ADVISE, trade.advice)
+
+    def _judge_incoming(self, trade: _Trade, window: TradeWindow) -> None:
+        # Nothing was asked for, so everything they put in counts.
+        rules = replace(trade.rules, count_unwanted_items=True)
+        judge = self._judge()
+        budget = self._budget()
+        options: list[Decision] = []
+        refusal = None
+        while len(options) < _OPTIONS and refusal is None:
+            plan = judge.suggest(
+                trade.inventory,
+                window.receive,
+                receive_medals=window.receive_medals,
+                rules=rules,
+                tried=[option.give for option in options],
+                escalate=False,
+                loss_budget=budget,
+            )
+            if plan.action is Action.OFFER:
+                options.append(plan)
+            else:
+                refusal = plan
+        verdict = None
+        if window.give or window.give_medals:
+            verdict = judge.decide(
+                window.give,
+                window.receive,
+                give_medals=window.give_medals,
+                receive_medals=window.receive_medals,
+                rules=rules,
+                loss_budget=budget,
+            )
+        trade.options = tuple(options)
+        trade.decision = verdict or (None if options else refusal)
+        trade.advice = refusal.reason if refusal and not options else Reason.OK
 
     def _verdict(self, trade: _Trade, window: TradeWindow, now: float) -> Step:
         decision = self._judge().decide(
@@ -601,7 +654,6 @@ class TradeBot:
             dict(trade.targets.values()),
             receive_medals=trade.window.receive_medals if trade.window else 0,
             rules=trade.rules,
-            max_items=settings.slots,
             tried=trade.offers,
             escalate=escalate,
             loss_budget=self._budget(),
@@ -631,7 +683,8 @@ class TradeBot:
             step = action()
         except WttdError:
             trade.failures += 1
-            if trade.failures > self._settings.price_retries:
+            # A trade you were asked into is yours to decline.
+            if trade.failures > self._settings.price_retries and not trade.incoming:
                 return self._decline(trade, Reason.PRICES_UNAVAILABLE)
             return self._step(Command.WAIT, Reason.PRICES_UNAVAILABLE)
         trade.failures = 0
@@ -650,6 +703,7 @@ class TradeBot:
             targets=tuple(name for name, _ in trade.targets.values()),
             give=dict(trade.offer or {}) if place else {},
             decision=trade.decision,
+            options=trade.options if command is Command.ADVISE else (),
         )
 
     def _decline(self, trade: _Trade, reason: Reason) -> Step:
