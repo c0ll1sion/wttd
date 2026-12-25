@@ -18,7 +18,7 @@ history and trade evaluation.
 - Community prices in medals and Robux, demand and rarity
 - Price history and a live feed of price changes
 - Trade calculator with the same rules as the website
-- Auto-trading: wishlist, offers, refusals and loss limits
+- Auto-trading: wishlist, offers, refusals, limits, with a JSON interface
 - Command line tool with table and JSON output
 - Typed library with immutable models
 
@@ -58,6 +58,7 @@ wttd history "Gold Rush" --range year # today, 5days, 30days, year, alltime
 wttd worth "Gold Rush" --at-least     # same price or higher (--at-most: lower)
 wttd updates -n 10                    # recently repriced items, 1 to 20
 wttd watch --interval 60              # follow price changes until Ctrl+C
+wttd auto                             # JSON requests on stdin, see Auto-trading
 wttd trade --give "Gold Rush:2" --receive BTR-80 --receive-medals 30
 ```
 
@@ -243,8 +244,46 @@ with WttdClient() as wttd:
 Press nothing on any other answer, including none at all. If your server does not
 answer, retry a couple of times, then decline.
 
-A step is a dataclass, so `json.dumps(dataclasses.asdict(step))` turns it into
-JSON for your script.
+### From other languages
+
+`wttd auto` reads one JSON request per line on standard input and writes one JSON
+answer per line. Run it once and keep it: it holds the trade, the refusals and
+the price cache. `--prices FILE` keeps prices between runs, `--log FILE` writes
+the trade log there instead of standard error. In Python the same is
+`JsonApi(client).handle(request)`.
+
+| `op` | Fields | Answer |
+|---|---|---|
+| `settings` | `settings` | `ok` |
+| `load` | `names`, `max_age`? | `unknown` names |
+| `choose` | `players`, `inventory` | step |
+| `open` | `player`, `inventory`, `target`? | step |
+| `update` | `give`, `receive`, `give_medals`?, `receive_medals`?, `trade`? | step |
+| `review` | `trade`, `revision`, `accept` | step |
+| `confirm` | `trade`, `revision`, `give`, `receive`, medals? | `confirmed` |
+| `finish` | `inventory`, `trade`? | what is still wanted |
+| `close` | `trade`? | `ok` |
+| `decide` | `give`, `receive`, medals?, `settings`? | decision |
+| `suggest` | `inventory`, `receive`, `receive_medals`?, `settings`?, `max_items`?, `tried`? | decision |
+
+```json
+{"op": "settings", "settings": {"wishlist": {"F-35G Lightning II": 1}, "allow_loss": false}}
+{"op": "open", "player": "Bob", "target": "F-35G Lightning II", "inventory": {"Ekranoplan": 1, "Leopard 2A-RC": 2}}
+{"op": "update", "give": {"Ekranoplan": 1, "Leopard 2A-RC": 1}, "receive": {}}
+```
+
+A step:
+
+```json
+{"command": "place", "reason": "offer", "trade": "9f1c2a7b", "revision": 0,
+ "player": "Bob", "targets": ["F-35G Lightning II"],
+ "give": {"Ekranoplan": 1, "Leopard 2A-RC": 1}, "verdict": {"action": "offer"}}
+```
+
+`verdict` is the decision behind the step, with `given`, `received`,
+`profit_percent` and so on. `{"action": "error", "command": "wait"}` answers a
+request that could not be handled. Answers about another trade or an older
+revision are ignored.
 
 ### How a trade goes
 
@@ -303,7 +342,7 @@ A skin you put on the wishlist is exempt from the skin rules.
 
 It never holds wishlist, `keep` or received items, and leaves `reserve` in your
 inventory. The first offer asks for at most `start_profit_percent` profit. Among
-offers worth that much it picks, in this order: the fewest skins, the lowest
+offers worth that much it picks, in this order: the fewest skins if you want a vehicle or weapon, the lowest
 price (within 2% counts as equal), duplicates before last copies, fewer items.
 For a vehicle, skins only fill a gap, within the same limits as above, and cheap
 ones are never used. Nothing below `min_offer_percent` is offered.
@@ -325,7 +364,7 @@ ones are never used. Nothing below `min_offer_percent` is offered.
 | `max_session_loss` | `1000` | Most medals to lose in one session |
 | `test_mode` | `false` | Judge and log, never press ready |
 
-`TradeRules` (`BotSettings.rules`):
+`TradeRules` (`BotSettings.rules`; in JSON all settings are one flat object):
 
 | Setting | Default | Description |
 |---|---|---|
@@ -361,16 +400,6 @@ ones are never used. Nothing below `min_offer_percent` is offered.
 | `allow_review` | `false` | Turn those doubts into `review` |
 
 An unknown or misspelled setting is an error, never silently ignored.
-
-### Good to know
-
-- Item names must be spelled as on wttd.trade; nothing similar is substituted.
-- A price that is not cached takes one to two seconds, so `load` your inventory
-  and wishlist at start, and again every few minutes in the background.
-- The slot count of 18 comes from a third-party calculator. Set `slots` to what
-  your game shows.
-- Refusals, the session's loss and received items are forgotten when the
-  process ends.
 
 ## Contributing
 

@@ -1,11 +1,15 @@
 import argparse
+import io
+import json
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
+from typing import Any
 
 from ..client import WttdClient
 from ..enums import Currency, TimeRange
 from ..exceptions import AccessDeniedError, WttdError
+from ..jsonapi import JsonApi
 from .formatting import (
     format_update,
     print_items,
@@ -95,6 +99,32 @@ def trade(client: WttdClient, args: argparse.Namespace) -> None:
     print(f"receive  {result.received}")
     print(f"profit   {result.profit:+}{share}")
     print(f"verdict  {result.verdict}")
+
+
+def auto(client: WttdClient, args: argparse.Namespace) -> None:
+    # One JSON request per line in, one JSON answer per line out.
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")
+
+    def log(record: dict[str, Any]) -> None:
+        line = json.dumps(record)
+        if args.log:
+            with open(args.log, "a", encoding="utf-8") as file:
+                print(line, file=file)
+        else:
+            print(line, file=sys.stderr, flush=True)
+
+    api = JsonApi(client, args.prices, log=log)
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            request = json.loads(line)
+        except (ValueError, RecursionError):
+            error = "the line is not JSON"
+            print_json({"action": "error", "command": "wait", "error": error})
+            continue
+        print_json(api.handle(request))
 
 
 def _offer(specs: Sequence[str]) -> dict[str, int]:
