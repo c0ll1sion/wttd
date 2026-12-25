@@ -53,8 +53,7 @@ src/wttd/
 ├── parsers/        JSON to types
 ├── utils/          trade calculator, decision rules, offer builder
 ├── trading/        judge, price cache, trade bot
-├── cli/            the wttd command
-└── jsonapi.py      trade requests as JSON
+└── cli/            the wttd command
 tests/              offline tests with a fake website
 ```
 

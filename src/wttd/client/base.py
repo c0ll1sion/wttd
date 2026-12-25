@@ -68,7 +68,7 @@ class BaseClient:
             session.proxies = {"https": "http://127.0.0.1:8080"}
 
             with WttdClient(session=session) as wttd:
-                print(wttd.quote().text)
+                print(wttd.top_items()[0].name)
         """
         self._transport = Transport(
             user_agent=user_agent,
@@ -98,7 +98,7 @@ class BaseClient:
             from wttd import WttdClient
 
             with WttdClient() as wttd:
-                print(wttd.quote().text)
+                print(wttd.top_items()[0].name)
             # the connections are closed here
         """
         self._transport.close()

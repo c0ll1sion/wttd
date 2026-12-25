@@ -13,7 +13,7 @@ class WttdError(Exception):
 
         with WttdClient() as wttd:
             try:
-                print(wttd.quote().text)
+                print(wttd.top_items()[0].name)
             except WttdError as error:
                 print(f"Request failed: {error}")
     """

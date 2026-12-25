@@ -66,10 +66,4 @@ def build_parser() -> argparse.ArgumentParser:
         )
     trade.add_argument("--give-medals", type=int, default=0, metavar="N")
     trade.add_argument("--receive-medals", type=int, default=0, metavar="N")
-
-    add("quote", commands.quote, "quote from the home page")
-
-    auto = add("auto", commands.auto, "answer JSON trade requests from standard input")
-    auto.add_argument("--prices", metavar="FILE", help="keep prices in this file")
-    auto.add_argument("--log", metavar="FILE", help="append the trade log here")
     return parser

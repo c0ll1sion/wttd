@@ -1,7 +1,7 @@
-from .methods import DecisionMethods, QuoteMethods
+from .methods import DecisionMethods
 
 
-class WttdClient(DecisionMethods, QuoteMethods):
+class WttdClient(DecisionMethods):
     """
     Read-only client for `wttd.trade <https://wttd.trade>`_.
 
@@ -22,7 +22,6 @@ class WttdClient(DecisionMethods, QuoteMethods):
     :meth:`evaluate_trade`   Judge a trade like the website does
     :meth:`decide_trade`     Accept or decline under your own rules
     :meth:`suggest_offer`    Pick what to offer from your inventory
-    :meth:`quote`            Quote from the home page
     ======================== =========================================
 
     **Usage**

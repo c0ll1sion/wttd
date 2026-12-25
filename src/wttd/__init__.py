@@ -11,7 +11,6 @@ from .exceptions import (
     UnpricedItemError,
     WttdError,
 )
-from .jsonapi import JsonApi
 from .trading import PriceBook, TradeBot
 from .types import (
     BotSettings,
@@ -21,7 +20,6 @@ from .types import (
     Offer,
     PricePoint,
     PriceUpdate,
-    Quote,
     Step,
     TradeResult,
     TradeRules,
@@ -41,12 +39,10 @@ __all__ = [
     "Item",
     "ItemNotFoundError",
     "ItemRef",
-    "JsonApi",
     "Offer",
     "PriceBook",
     "PricePoint",
     "PriceUpdate",
-    "Quote",
     "RateLimitError",
     "Reason",
     "ResponseFormatError",

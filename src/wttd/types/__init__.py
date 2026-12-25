@@ -2,7 +2,6 @@ from .aliases import ItemRef, Offer
 from .decision import Decision
 from .item import Item
 from .price import PricePoint, PriceUpdate
-from .quote import Quote
 from .rules import TradeRules
 from .settings import BotSettings
 from .step import Step
@@ -18,7 +17,6 @@ __all__ = [
     "Offer",
     "PricePoint",
     "PriceUpdate",
-    "Quote",
     "Step",
     "TradeResult",
     "TradeRules",

@@ -18,7 +18,7 @@ history and trade evaluation.
 - Community prices in medals and Robux, demand and rarity
 - Price history and a live feed of price changes
 - Trade calculator with the same rules as the website
-- Auto-trading brain: wishlist, offers, refusals, limits, with a JSON interface
+- Auto-trading: wishlist, offers, refusals and loss limits
 - Command line tool with table and JSON output
 - Typed library with immutable models
 
@@ -59,8 +59,6 @@ wttd worth "Gold Rush" --at-least     # same price or higher (--at-most: lower)
 wttd updates -n 10                    # recently repriced items, 1 to 20
 wttd watch --interval 60              # follow price changes until Ctrl+C
 wttd trade --give "Gold Rush:2" --receive BTR-80 --receive-medals 30
-wttd quote                            # quote from the home page
-wttd auto                             # JSON requests on stdin, see Auto-trading
 ```
 
 Every command accepts `--json`, `--timeout SECONDS` and `--user-agent TEXT`.
@@ -116,7 +114,6 @@ A client can be shared between threads; requests are sent one at a time.
 | `evaluate_trade(give, receive, give_medals=0, receive_medals=0)` | `TradeResult` |
 | `decide_trade(give, receive, give_medals=0, receive_medals=0, rules=None)` | `Decision` |
 | `suggest_offer(inventory, receive, receive_medals=0, rules=None, max_items=18, tried=())` | `Decision` |
-| `quote()` | Quote from the home page |
 
 An `item` argument is an `Item` or its exact name. If the name is not found,
 `ItemNotFoundError` lists similar ones.
@@ -134,7 +131,6 @@ An `item` argument is an `Item` or its exact name. If the name is not found,
 | `Step` | `command`, `reason`, `trade_id`, `revision`, `player`, `targets`, `give`, `decision` |
 | `Wish` | `quantity`, `priority` |
 | `Decision` | `action`, `reason`, `items`, `suggestions`, `trade`, `required_percent`, `give_demand`, `receive_demand`, `give`, `skipped` |
-| `Quote` | `text`, `author`, `avatar_url` |
 
 `value` is in medals and is `None` for items without a price. `raw_value` is the
 price as shown on the website, such as `17.3k`.
@@ -247,46 +243,8 @@ with WttdClient() as wttd:
 Press nothing on any other answer, including none at all. If your server does not
 answer, retry a couple of times, then decline.
 
-### From other languages
-
-`wttd auto` reads one JSON request per line on standard input and writes one JSON
-answer per line. Run it once and keep it: it holds the trade, the refusals and
-the price cache. `--prices FILE` keeps prices between runs, `--log FILE` writes
-the trade log there instead of standard error. In Python the same is
-`JsonApi(client).handle(request)`.
-
-| `op` | Fields | Answer |
-|---|---|---|
-| `settings` | `settings` | `ok` |
-| `load` | `names`, `max_age`? | `unknown` names |
-| `choose` | `players`, `inventory` | step |
-| `open` | `player`, `inventory`, `target`? | step |
-| `update` | `give`, `receive`, `give_medals`?, `receive_medals`?, `trade`? | step |
-| `review` | `trade`, `revision`, `accept` | step |
-| `confirm` | `trade`, `revision`, `give`, `receive`, medals? | `confirmed` |
-| `finish` | `inventory`, `trade`? | what is still wanted |
-| `close` | `trade`? | `ok` |
-| `decide` | `give`, `receive`, medals?, `settings`? | decision |
-| `suggest` | `inventory`, `receive`, `receive_medals`?, `settings`?, `max_items`?, `tried`? | decision |
-
-```json
-{"op": "settings", "settings": {"wishlist": {"F-35G Lightning II": 1}, "allow_loss": false}}
-{"op": "open", "player": "Bob", "target": "F-35G Lightning II", "inventory": {"Ekranoplan": 1, "Leopard 2A-RC": 2}}
-{"op": "update", "give": {"Ekranoplan": 1, "Leopard 2A-RC": 1}, "receive": {}}
-```
-
-A step:
-
-```json
-{"command": "place", "reason": "offer", "trade": "9f1c2a7b", "revision": 0,
- "player": "Bob", "targets": ["F-35G Lightning II"],
- "give": {"Ekranoplan": 1, "Leopard 2A-RC": 1}, "verdict": {"action": "offer"}}
-```
-
-`verdict` is the decision behind the step, with `given`, `received`,
-`profit_percent` and so on. `{"action": "error", "command": "wait"}` answers a
-request that could not be handled. Answers about another trade or an older
-revision are ignored.
+A step is a dataclass, so `json.dumps(dataclasses.asdict(step))` turns it into
+JSON for your script.
 
 ### How a trade goes
 
@@ -367,7 +325,7 @@ ones are never used. Nothing below `min_offer_percent` is offered.
 | `max_session_loss` | `1000` | Most medals to lose in one session |
 | `test_mode` | `false` | Judge and log, never press ready |
 
-`TradeRules` (`BotSettings.rules`; in JSON all settings are one flat object):
+`TradeRules` (`BotSettings.rules`):
 
 | Setting | Default | Description |
 |---|---|---|

@@ -8,8 +8,8 @@
 - Trade decisions under your own rules: `WttdClient.decide_trade`, `TradeRules`
   and `Decision`, with rules against junk and padding with skins.
 - `WttdClient.suggest_offer`: what to offer from your inventory.
-- JSON interface: `JsonApi` and the `wttd auto` command.
 - Tests.
+- Removed the home page quote: `quote()` and `wttd quote`.
 - Trade results are rounded as on the website: the profit is taken from the
   exact totals. `appraise` now returns the unrounded total.
 - Added medals are capped at 1 000 000 000, as on the website.

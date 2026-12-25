@@ -1,6 +1,8 @@
 """The trade flow, including the points under "how to tell that it works"."""
 
+import json
 import unittest
+from dataclasses import asdict
 
 from wttd import Command, Reason, TradeWindow, Wish
 
@@ -151,6 +153,15 @@ class Flow(unittest.TestCase):
             table.bot.confirm(step.revision, TradeWindow(offer, {"F-35G": 1}))
         )
         self.assertIn("accept", [record["verdict"] for record in table.records])
+
+    def test_a_step_turns_into_json(self):
+        table = Table()
+        offer = opened(table).give
+        table.settle(offer, {})
+        step = json.loads(json.dumps(asdict(table.settle(offer, {"F-35G": 1}))))
+        self.assertEqual(
+            (step["command"], step["decision"]["action"]), ("ready", "accept")
+        )
 
     def test_log_has_what_is_needed_to_find_bugs(self):
         table = Table()
