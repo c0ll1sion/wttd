@@ -36,6 +36,14 @@ class Offers(unittest.TestCase):
         plan = self.plan({"Abrams": 1, "Truck": 2, "Mud Skin": 9, "Liked Skin": 9})
         self.assertEqual(plan.give, {"Abrams": 1, "Truck": 2})
 
+    def test_a_wanted_skin_is_not_paid_for_with_vehicles(self):
+        rules = TradeRules(wishlist={"Dragon Skin": 1}, use_demand=False)
+        plan = self.client.suggest_offer(
+            {"Gold Skin": 2, "Truck": 1, "Boat": 1}, {"Dragon Skin": 1}, rules=rules
+        )
+        # The cheapest that pays, not the 800 in vehicles that avoids skins.
+        self.assertEqual(plan.trade.given, 700)
+
     def test_a_vehicle_is_not_bought_with_a_pile_of_skins(self):
         plan = self.plan({"Abrams": 1, "Flag Skin": 9, "Gold Skin": 9})
         self.assertEqual(plan.reason, Reason.NO_OFFER)

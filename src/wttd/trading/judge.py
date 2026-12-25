@@ -330,7 +330,8 @@ class Judge:
         for_vehicle = rules.limit_skins and any(not is_skin(i) for i, _ in counted)
         # After refusals, more offers of each price are needed to find a new one.
         variety = len(seen) + 2 if seen else 1
-        for candidate in candidate_offers(stock, limit, max_items, variety):
+        offers = candidate_offers(stock, limit, max_items, variety, for_vehicle)
+        for candidate in offers:
             units = sum(quantity for _, quantity in candidate.items)
             if for_vehicle and too_many_skins(candidate.skins, units, rules):
                 continue

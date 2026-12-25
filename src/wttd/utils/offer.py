@@ -38,7 +38,7 @@ _State = tuple[int, float, int, int, float, float, tuple[int, ...]]
 
 
 def _units(
-    stock: Sequence[Stock], limit: float, max_items: int, keep: int
+    stock: Sequence[Stock], limit: float, max_items: int, keep: int, mind_skins: bool
 ) -> list[_Unit]:
     units: list[_Unit] = []
     for index, entry in enumerate(stock):
@@ -47,7 +47,8 @@ def _units(
             continue
         for number in range(min(entry.spare, max_items)):
             last = number == entry.owned - 1
-            units.append((value, is_skin(entry.item), last, entry.item.demand, index))
+            skin = mind_skins and is_skin(entry.item)
+            units.append((value, skin, last, entry.item.demand, index))
     # Among equal units only the few best can matter: those that keep a copy and
     # those in least demand. Dropping the rest keeps big inventories fast. After
     # refusals ``keep`` is larger, because another item of the same price is then
@@ -82,7 +83,11 @@ def _rank(held: list[_State], state: _State, variety: int) -> None:
 
 
 def candidate_offers(
-    stock: Sequence[Stock], limit: float, max_items: int, variety: int = 1
+    stock: Sequence[Stock],
+    limit: float,
+    max_items: int,
+    variety: int = 1,
+    mind_skins: bool = True,
 ) -> list[Candidate]:
     """
     Ways to build an offer worth at most ``limit`` from ``stock``.
@@ -90,13 +95,15 @@ def candidate_offers(
     A knapsack over the total value. Trying every combination is out of reach
     for a real inventory, so values are split into narrow bands. Each band keeps
     the shortest offer, the one with the least demand, and ``variety`` offers
-    with the fewest skins and last copies.
+    with the fewest skins and last copies. Without ``mind_skins`` a skin counts
+    as any other item.
     """
     width = max(0.5, limit / _BANDS)
     empty: _State = (0, 0.0, 0, 0, 0.0, 0.0, ())
     bands: dict[int, list[_State]] = {}
     keep = max_items + 2 * (variety - 1)
-    for value, skin, last, demand, index in _units(stock, limit, max_items, keep):
+    units = _units(stock, limit, max_items, keep, mind_skins)
+    for value, skin, last, demand, index in units:
         # A copy of the states, so that one unit is never used twice.
         states = [empty]
         for held in bands.values():
