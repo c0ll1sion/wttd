@@ -5,6 +5,8 @@ from ..exceptions import UnpricedItemError
 from ..types import Item
 
 _MEDAL_SHARE_AFTER_TAX = 0.9
+# The website's medal field does not go higher.
+_MAX_MEDALS = 1_000_000_000
 
 
 def check_offer(quantities: Collection[int], medals: int) -> None:
@@ -15,7 +17,7 @@ def check_offer(quantities: Collection[int], medals: int) -> None:
         raise ValueError("quantities must be positive")
 
 
-def appraise(offer: Iterable[tuple[Item, int]], medals: int = 0) -> int:
+def appraise(offer: Iterable[tuple[Item, int]], medals: int = 0) -> float:
     """
     Value one side of a trade without sending any request.
 
@@ -23,8 +25,10 @@ def appraise(offer: Iterable[tuple[Item, int]], medals: int = 0) -> int:
     compare many offers after fetching the items once.
 
     :param offer: ``(item, quantity)`` pairs.
-    :param medals: Medals added to this side, taxed by 10% as on the website.
-    :return: Total value in medals, rounded the way the website rounds it.
+    :param medals: Medals added to this side, taxed by 10% and capped at
+        1 000 000 000 as on the website.
+    :return: Exact total in medals, not rounded.
+        :class:`~wttd.TradeResult` rounds it the way the website does.
     :raises UnpricedItemError: If an item has no price (the website counts it
         as 0).
     :raises ValueError: If a quantity is below 1 or ``medals`` is negative.
@@ -47,10 +51,9 @@ def appraise(offer: Iterable[tuple[Item, int]], medals: int = 0) -> int:
     """
     pairs = list(offer)
     check_offer([quantity for _, quantity in pairs], medals)
-    total: float = math.floor(_MEDAL_SHARE_AFTER_TAX * medals)
+    total = 0.0
     for item, quantity in pairs:
         if item.value is None:
             raise UnpricedItemError(item)
         total += item.value * quantity
-    # JavaScript's Math.round, which rounds halves up.
-    return math.floor(total + 0.5)
+    return total + math.floor(_MEDAL_SHARE_AFTER_TAX * min(medals, _MAX_MEDALS))

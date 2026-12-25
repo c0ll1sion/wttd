@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 
 from ..enums import Verdict
 
@@ -11,13 +12,23 @@ _LOSS_TIERS = ((150, Verdict.HUGE_LOSS), (85, Verdict.BIG_LOSS))
 _FAIR_LOSS_LIMIT = -5
 
 
-@dataclass(frozen=True, slots=True)
+def _round(medals: float) -> int:
+    # JavaScript's Math.round, which rounds halves up.
+    return math.floor(medals + 0.5)
+
+
+@dataclass(frozen=True, slots=True, init=False)
 class TradeResult:
     """
     Both sides of a trade in medals, from the point of view of the giver.
 
     Returned by :meth:`~wttd.WttdClient.evaluate_trade`, and can also be built
-    from two totals directly.
+    from two totals directly. All numbers are whole medals, rounded as on the
+    website: the profit is taken from the exact totals before rounding, so with
+    range prices it can differ by one from ``result.received - result.given``.
+
+    :param given: Exact total of what you hand over.
+    :param received: Exact total of what you get.
 
     **Usage**
 
@@ -35,11 +46,13 @@ class TradeResult:
     """Total value of what you hand over."""
     received: int
     """Total value of what you get."""
+    profit: int = field(init=False)
+    """What you get minus what you give; negative for a loss."""
 
-    @property
-    def profit(self) -> int:
-        """``received - given``; negative for a loss."""
-        return self.received - self.given
+    def __init__(self, given: float, received: float) -> None:
+        object.__setattr__(self, "given", _round(given))
+        object.__setattr__(self, "received", _round(received))
+        object.__setattr__(self, "profit", _round(received - given))
 
     @property
     def profit_percent(self) -> float | None:
