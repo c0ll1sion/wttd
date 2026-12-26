@@ -1,10 +1,12 @@
 from .calculator import appraise, check_offer
 from .offer import Candidate, Stock, candidate_offers
 from .rules import (
+    HUGE_WIN_PERCENT,
     demand_adjustment,
     fold,
     is_cheap_skin,
     is_junk,
+    is_random_skin,
     is_skin,
     side_demand,
     skin_padding,
@@ -16,6 +18,7 @@ from .rules import (
 )
 
 __all__ = [
+    "HUGE_WIN_PERCENT",
     "Candidate",
     "Stock",
     "appraise",
@@ -25,6 +28,7 @@ __all__ = [
     "fold",
     "is_cheap_skin",
     "is_junk",
+    "is_random_skin",
     "is_skin",
     "side_demand",
     "skin_padding",

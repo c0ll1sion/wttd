@@ -16,6 +16,8 @@ class Stock:
     spare: int
     """Units that may be given."""
     owned: int
+    rank: int = 0
+    """Place of its section in the paying order, 0 first."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,63 +30,71 @@ class Candidate:
     skin_value: float
     last_copies: int
     """Units whose loss leaves none of that item."""
+    penalty: float = 0.0
+    """Value given out of the paying order, weighted by how far out."""
 
 
-# One physical item: (value, is skin, is the last copy, demand, stock index).
-_Unit = tuple[float, bool, bool, float, int]
-# A partial offer: (skins, -skin value, last copies, is a single stack,
-# -extra copies, items, demand weight, -value, chosen stock indexes in order).
-_State = tuple[int, float, int, bool, int, int, float, float, tuple[int, ...]]
+_Unit = tuple[float, bool, bool, float, int, int]
+_State = tuple[
+    float, int, float, int, bool, bool, int, int, float, float, tuple[int, ...]
+]
 
 
 def _units(
-    stock: Sequence[Stock], limit: float, variety: int, mind_skins: bool
+    stock: Sequence[Stock],
+    limit: float,
+    max_units: int,
+    variety: int,
+    mind_skins: bool,
 ) -> list[_Unit]:
     units: list[_Unit] = []
     for index, entry in enumerate(stock):
         value = entry.item.value or 0
         if not 0 < value <= limit:
             continue
-        # Copies share a cell, so only the price bounds how many can go in.
-        for number in range(min(entry.spare, int(limit // value))):
+        for number in range(min(entry.spare, int(limit // value), max_units)):
             last = number == entry.owned - 1
             skin = mind_skins and is_skin(entry.item)
-            units.append((value, skin, last, entry.item.demand, index))
-    # Among equal units only the few best can matter: those that keep a copy and
-    # those in least demand. Dropping the rest keeps big inventories fast. After
-    # refusals more are kept, because another item of the same price is then the
-    # next offer.
-    groups: dict[tuple[float, bool], list[int]] = {}
+            units.append((value, skin, last, entry.item.demand, entry.rank, index))
+    groups: dict[tuple[float, bool, int], list[int]] = {}
     for number, unit in enumerate(units):
-        groups.setdefault((unit[0], unit[1]), []).append(number)
+        groups.setdefault((unit[0], unit[1], unit[4]), []).append(number)
     kept: set[int] = set()
-    for (value, _), group in groups.items():
-        keep = int(limit // value) + 2 * (variety - 1)
+    for (value, _, _), group in groups.items():
+        keep = min(int(limit // value), max_units) + 2 * (variety - 1)
         kept.update(sorted(group, key=lambda n: (units[n][2], units[n][3]))[:keep])
         kept.update(sorted(group, key=lambda n: (units[n][3], units[n][2]))[:keep])
     return [units[number] for number in sorted(kept)]
 
 
-def _room(state: _State) -> tuple[int, int, float]:
-    # Fewest cells first: such an offer has the most room left to grow.
-    return state[5] + state[4], state[5], state[6]
+def _cells(state: _State) -> tuple[int, int, float]:
+    return state[6] + state[7], state[6], state[8]
+
+
+def _size(state: _State) -> tuple[int, int, float]:
+    return state[6], state[6] + state[7], state[8]
+
+
+def _demand(state: _State) -> tuple[float, int]:
+    return state[8], state[6]
+
+
+_KEEPERS = (_cells, _size, _demand)
 
 
 def _rank(held: list[_State], state: _State, variety: int) -> None:
-    # ``held`` is [roomiest, lightest, best offers...]; no offer twice.
-    if _room(state) < _room(held[0]):
-        held[0] = state
-    if (state[6], state[5]) < (held[1][6], held[1][5]):
-        held[1] = state
-    for place in range(2, len(held)):
-        if held[place][8] == state[8]:
+    for place, key in enumerate(_KEEPERS):
+        if key(state) < key(held[place]):
+            held[place] = state
+    for place in range(len(_KEEPERS), len(held)):
+        if held[place][10] == state[10]:
             if state < held[place]:
                 held[place] = state
             return
-    if len(held) < variety + 2:
+    if len(held) < variety + len(_KEEPERS):
         held.append(state)
         return
-    worst = max(range(2, len(held)), key=held.__getitem__)
+    worst = max(range(len(_KEEPERS), len(held)), key=held.__getitem__)
     if state < held[worst]:
         held[worst] = state
 
@@ -95,54 +105,63 @@ def candidate_offers(
     slots: int,
     variety: int = 1,
     mind_skins: bool = True,
+    max_units: int = 1000,
 ) -> list[Candidate]:
     """
     Ways to build an offer worth at most ``limit`` from ``stock``.
 
     ``slots`` is the number of different items an offer may hold, as copies of
-    one item share a cell of the trade window.
+    one item share a cell of the trade window, and ``max_units`` the number of
+    items counting every copy.
 
     A knapsack over the total value. Trying every combination is out of reach
     for a real inventory, so values are split into narrow bands. Each band keeps
-    the offer in the fewest cells, the one with the least demand, and
-    ``variety`` offers with the fewest skins and last copies and then the most
-    copies of the same items. Without ``mind_skins`` a skin counts as any other
-    item.
+    the offer in the fewest cells, the one of the fewest items, the one with the
+    least demand, and ``variety`` offers that follow the paying order best, then
+    have the fewest skins and last copies, then some copies of the same items
+    and few items. Without ``mind_skins`` a skin counts as any other item.
     """
     width = max(0.5, limit / _BANDS)
-    empty: _State = (0, 0.0, 0, False, 0, 0, 0.0, 0.0, ())
+    empty: _State = (0.0, 0, 0.0, 0, False, True, 0, 0, 0.0, 0.0, ())
     bands: dict[int, list[_State]] = {}
-    for value, skin, last, demand, index in _units(stock, limit, variety, mind_skins):
-        # A copy of the states, so that one unit is never used twice.
+    units = _units(stock, limit, max_units, variety, mind_skins)
+    for value, skin, last, demand, rank, index in units:
         states = [empty]
         for held in bands.values():
             states.extend({id(state): state for state in held}.values())
-        for skins, skin_value, copies, _, extra, size, weight, total, chosen in states:
+        for state in states:
+            penalty, skins, skin_value, copies, _, _, size, extra = state[:8]
+            weight, total, chosen = state[8:]
             grown = value - total
-            # Units of one item follow each other, so the last one tells.
             stacks = bool(chosen) and chosen[-1] == index
             cells = size + extra
-            if grown > limit or (cells == slots and not stacks):
+            full = size == max_units or (cells == slots and not stacks)
+            if full or grown > limit:
                 continue
-            state = (
+            grew = (
+                penalty + value * rank,
                 skins + skin,
                 skin_value - value * skin,
                 copies + last,
                 size > 0 and cells + (not stacks) == 1,
-                extra - stacks,
+                extra - stacks == 0,
                 size + 1,
+                extra - stacks,
                 weight + value * demand,
                 -grown,
                 (*chosen, index),
             )
             band = int(grown / width)
             if band in bands:
-                _rank(bands[band], state, variety)
+                _rank(bands[band], grew, variety)
             else:
-                bands[band] = [state, state, state]
+                bands[band] = [grew] * (len(_KEEPERS) + 1)
     offers = []
-    unique = {state[8]: state for held in bands.values() for state in held}
-    for skins, skin_value, copies, *_, total, chosen in unique.values():
+    unique = {state[10]: state for held in bands.values() for state in held}
+    for state in unique.values():
+        chosen = state[10]
         items = [(stock[i].item, number) for i, number in Counter(chosen).items()]
-        offers.append(Candidate(items, -total, skins, -skin_value, copies))
+        offers.append(
+            Candidate(items, -state[9], state[1], -state[2], state[3], state[0])
+        )
     return offers

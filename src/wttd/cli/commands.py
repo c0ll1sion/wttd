@@ -65,7 +65,6 @@ def updates(client: WttdClient, args: argparse.Namespace) -> None:
 
 def watch(client: WttdClient, args: argparse.Namespace) -> None:
     def report(error: WttdError) -> None:
-        # A refusal will not pass by itself: stop instead of asking again.
         if isinstance(error, AccessDeniedError):
             raise error
         print(f"wttd: {error}; still watching", file=sys.stderr, flush=True)
@@ -102,7 +101,6 @@ def trade(client: WttdClient, args: argparse.Namespace) -> None:
 
 
 def auto(client: WttdClient, args: argparse.Namespace) -> None:
-    # One JSON request per line in, one JSON answer per line out.
     if isinstance(sys.stdin, io.TextIOWrapper):
         sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")
 
@@ -128,7 +126,6 @@ def auto(client: WttdClient, args: argparse.Namespace) -> None:
 
 
 def _offer(specs: Sequence[str]) -> dict[str, int]:
-    # ["Name", "Name:2"] becomes {"Name": 3}.
     offer: dict[str, int] = {}
     for spec in specs:
         name, separator, quantity = spec.rpartition(":")

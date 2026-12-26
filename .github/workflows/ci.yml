@@ -8,7 +8,6 @@ on:
 permissions:
   contents: read
 
-# No step here contacts wttd.trade.
 jobs:
   check:
     name: Python ${{ matrix.python }} on ${{ matrix.os }}

@@ -1,16 +1,42 @@
+import difflib
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from typing import Any, Self
 
+from ..enums import Profile
 from .rules import TradeRules
 
-_TIMES = (
-    "settle_time",
-    "item_timeout",
-    "review_timeout",
-    "request_cooldown",
-    "max_price_age",
-)
-_COUNTS = ("max_refusals", "price_retries")
+_TIMES = ("settle_time", "item_timeout", "ready_timeout", "player_cooldown")
+_FLAGS = ("auto_incoming", "pay_for_extra_copies", "just_profit", "test_mode")
+_RULES = {entry.name for entry in fields(TradeRules)}
+_PROFILES: dict[Profile, dict[str, Any]] = {
+    Profile.BALANCED: {},
+    Profile.CAREFUL: {
+        "min_profit_percent": 5.0,
+        "use_demand": True,
+        "split_penalty_percent": 2.0,
+        "max_price_swing_percent": 40.0,
+        "allow_review": True,
+    },
+    Profile.COLLECTOR: {
+        "start_profit_percent": 5.0,
+        "allow_loss": True,
+        "raise_percent": 5.0,
+    },
+    Profile.FLIPPER: {
+        "just_profit": True,
+        "min_profit_percent": 5.0,
+        "start_profit_percent": 25.0,
+    },
+}
+
+
+def _is_number(value: object) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and 0 <= value < math.inf
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -18,17 +44,23 @@ class BotSettings:
     """
     How :class:`~wttd.TradeBot` runs a trade. Times are in seconds.
 
-    :param rules: How offers are judged and built.
-    :param max_refusals: Refusals after which a player is not asked for that item
-        again.
-    :param settle_time: Quiet time before a changed window is judged.
-    :param item_timeout: How long the other side may take.
-    :param review_timeout: How long you may take to decide a ``review``.
-    :param request_cooldown: Pause between two trade requests.
-    :param max_price_age: An older price makes the trade a ``review``.
-    :param price_retries: Attempts to reach the website before declining.
-    :param max_session_loss: The most to lose over the whole session, in medals.
+    :param rules: What you trade and how you pay.
+    :param auto_incoming: Trade by itself when the other player asked you. If
+        ``False`` it only advises and you make every move.
+    :param pay_for_extra_copies: Pay for every copy the other side puts in,
+        beyond the number you want. Otherwise extras are only a bonus.
+    :param just_profit: Also trade items you did not wish for, for profit.
+    :param just_profit_percent: Profit such a trade needs.
+    :param player_cooldown: How long a player is left alone after a request or a
+        trade that came to nothing.
+    :param max_refusals: After this many refusals in a row a player is not asked
+        for that item for an hour.
+    :param max_session_loss: The most to lose over the whole session, in medals,
+        or ``None`` for no limit.
     :param test_mode: Judge and log everything, but never press ready.
+    :param settle_time: Quiet time before a changed window is judged.
+    :param item_timeout: How long placing items may take, on either side.
+    :param ready_timeout: How long the other side may think after you are ready.
     :raises ValueError: If a setting has the wrong type or range.
 
     **Usage**
@@ -44,29 +76,68 @@ class BotSettings:
     """
 
     rules: TradeRules = field(default_factory=TradeRules)
+    auto_incoming: bool = True
+    pay_for_extra_copies: bool = False
+    just_profit: bool = False
+    just_profit_percent: float = 10.0
+    player_cooldown: float = 300.0
     max_refusals: int = 3
-    settle_time: float = 2.0
-    item_timeout: float = 30.0
-    review_timeout: float = 30.0
-    request_cooldown: float = 10.0
-    max_price_age: float = 3600.0
-    price_retries: int = 2
     max_session_loss: float | None = 1000.0
     test_mode: bool = False
+    settle_time: float = 2.0
+    item_timeout: float = 90.0
+    ready_timeout: float = 120.0
 
     def __post_init__(self) -> None:
-        if not isinstance(self.test_mode, bool):
-            raise ValueError("test_mode must be true or false")
+        for name in _FLAGS:
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name} must be true or false")
         for name in _TIMES:
-            value = getattr(self, name)
-            if type(value) not in (int, float) or not 0 <= value < math.inf:
+            if not _is_number(getattr(self, name)):
                 raise ValueError(f"{name} must be a number of seconds")
-        for name in _COUNTS:
-            value = getattr(self, name)
-            if type(value) is not int or value < 0:
-                raise ValueError(f"{name} must be a whole number, 0 or more")
-        if self.max_refusals < 1:
-            raise ValueError("max_refusals must be at least 1")
+        if not _is_number(self.just_profit_percent):
+            raise ValueError("just_profit_percent must be a number, 0 or more")
+        if type(self.max_refusals) is not int or self.max_refusals < 1:
+            raise ValueError("max_refusals must be a whole number, 1 or more")
         loss = self.max_session_loss
-        if loss is not None and (type(loss) not in (int, float) or not loss >= 0):
-            raise ValueError("max_session_loss must be 0 or more, or omitted")
+        if loss is not None and not _is_number(loss):
+            raise ValueError("max_session_loss must be a number, 0 or more, or omitted")
+
+    @classmethod
+    def create(
+        cls, profile: Profile | str = Profile.BALANCED, /, **settings: Any
+    ) -> Self:
+        """
+        Build the settings from a profile and whatever you want to change.
+
+        Settings of :class:`~wttd.TradeRules` and of this class go side by side.
+
+        :param profile: Where to start from, also accepted by name.
+        :param settings: Settings that differ from the profile.
+        :return: The settings, ready for :class:`~wttd.TradeBot`.
+        :raises ValueError: If the profile or a setting is unknown or invalid.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import BotSettings
+
+            settings = BotSettings.create(
+                "careful", wishlist={"BTR-80": 1}, keep=["Gold Rush"]
+            )
+            print(settings.rules.min_profit_percent)
+        """
+        profile = settings.pop("profile", profile)
+        if profile not in list(Profile):
+            raise ValueError(f"profile must be one of: {', '.join(Profile)}")
+        own = {entry.name for entry in fields(cls)} - {"rules"}
+        for name in settings:
+            if name not in own | _RULES:
+                close = difflib.get_close_matches(name, own | _RULES, n=1)
+                hint = f"; did you mean {close[0]}?" if close else ""
+                raise ValueError(f"unknown setting: {name}{hint}")
+        values = {**_PROFILES[Profile(profile)], **settings}
+        rules = {name: value for name, value in values.items() if name in _RULES}
+        bot = {name: value for name, value in values.items() if name in own}
+        return cls(rules=TradeRules(**rules), **bot)

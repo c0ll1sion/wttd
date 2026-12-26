@@ -1,5 +1,5 @@
 from ...enums import Currency
-from ...exceptions import ItemNotFoundError, UnpricedItemError
+from ...exceptions import AmbiguousItemError, ItemNotFoundError, UnpricedItemError
 from ...parsers import parse_items
 from ...types import Item, ItemRef
 from ..base import BaseClient
@@ -44,6 +44,7 @@ class ItemMethods(BaseClient):
         :return: The item.
         :raises ItemNotFoundError: If no item has this name. Its ``suggestions``
             attribute lists similar ones.
+        :raises AmbiguousItemError: If several items have this name.
         :raises ValueError: If ``name`` is blank.
 
         **Usage**
@@ -62,9 +63,11 @@ class ItemMethods(BaseClient):
         """
         results = self.search(name)
         wanted = name.strip().casefold()
-        for item in results:
-            if item.name.casefold() == wanted:
-                return item
+        named = [item for item in results if item.name.casefold() == wanted]
+        if len(named) > 1:
+            raise AmbiguousItemError(name, [item.id for item in named])
+        if named:
+            return named[0]
         raise ItemNotFoundError(name, [item.name for item in results])
 
     def top_items(self, by: Currency = Currency.MEDALS) -> list[Item]:

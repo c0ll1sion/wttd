@@ -22,6 +22,6 @@ class Action(StrEnum):
     DECLINE = "decline"
     """The offer breaks a rule."""
     REVIEW = "review"
-    """A doubtful offer left to a person; only with ``allow_review``."""
+    """A price is missing or the trade is doubtful, so a person decides."""
     OFFER = "offer"
     """Put :attr:`~wttd.Decision.give` into the trade; from ``suggest_offer``."""

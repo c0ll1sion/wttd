@@ -36,6 +36,8 @@ class Step:
     """Wishlist items the trade is about."""
     give: Mapping[str, int] = field(default_factory=dict, hash=False)
     """Items to place, for :attr:`~wttd.Command.PLACE`."""
+    give_medals: int = 0
+    """Medals to place with them."""
     decision: Decision | None = None
     """
     The judgement behind the step, if the window was judged. For

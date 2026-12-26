@@ -43,7 +43,7 @@ class Api(unittest.TestCase):
         )
 
     def test_a_trade_you_were_asked_into(self):
-        self.ask(op="settings", settings={"settle_time": 0, "accept_rarities": []})
+        self.ask(op="settings", settings={"settle_time": 0, "auto_incoming": False})
         self.ask(op="open", player="Bob", inventory={"Jet": 1, "Truck": 1})
         step = self.ask(op="update", give=[], receive={"Abrams": 1})
         self.assertEqual(step["command"], "advise")

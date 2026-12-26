@@ -1,30 +1,27 @@
 import os
 from collections.abc import Callable
-from dataclasses import fields
 from typing import Any
 
 from .client import WttdClient
 from .exceptions import WttdError
 from .trading import Judge, PriceBook, TradeBot
-from .types import BotSettings, Decision, Step, TradeRules, TradeWindow
+from .trading.price_book import PRICE_AGE
+from .types import BotSettings, Decision, Step, TradeWindow
 
-_RULES = {f.name for f in fields(TradeRules)}
-_BOT = {f.name for f in fields(BotSettings)} - {"rules"}
 _WINDOW = {"give", "receive", "give_medals", "receive_medals"}
-# For each operation: the fields it needs, then the ones it may have.
 _FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "decide": (
         {"give", "receive"},
-        {"give_medals", "receive_medals", "settings"},
+        {"give_medals", "receive_medals", "settings", "inventory"},
     ),
     "suggest": (
         {"inventory", "receive"},
-        {"receive_medals", "settings", "tried"},
+        {"receive_medals", "settings", "tried", "medals"},
     ),
     "settings": ({"settings"}, set()),
     "load": ({"names"}, {"max_age"}),
-    "choose": ({"players", "inventory"}, set()),
-    "open": ({"player", "inventory"}, {"target"}),
+    "choose": ({"players", "inventory"}, {"medals"}),
+    "open": ({"player", "inventory"}, {"target", "medals"}),
     "update": ({"give", "receive"}, {"give_medals", "receive_medals", "trade"}),
     "review": ({"trade", "revision", "accept"}, set()),
     "confirm": ({"trade", "revision", "give", "receive"}, _WINDOW),
@@ -43,7 +40,7 @@ class JsonApi:
 
     One instance holds one :class:`~wttd.TradeBot` and one
     :class:`~wttd.PriceBook`, so keep it for the whole session.
-    ``docs/reference.md`` lists the requests.
+    ``docs/json.md`` lists the requests.
 
     :param client: Client used to fetch prices.
     :param prices_file: JSON file to keep prices in between runs.
@@ -105,7 +102,6 @@ class JsonApi:
             raise ValueError(f"unknown op: {op!r}")
         required, optional = _FIELDS[op]
         given = request.keys() - {"op"}
-        # A misspelled field must not silently fall back to a default.
         if unknown := given - required - optional:
             raise ValueError(f"unknown field: {', '.join(sorted(unknown))}")
         if missing := required - given:
@@ -116,11 +112,10 @@ class JsonApi:
 
     def _stateless(self, op: str, request: dict[str, Any]) -> Decision:
         settings = _settings(request.get("settings", {}))
-        age = settings.max_price_age
         judge = Judge(
-            lambda name: self._prices.find(name, age),
+            lambda name: self._prices.find(name, PRICE_AGE),
             self._prices.history,
-            lambda item: self._prices.is_stale(item, age),
+            lambda item: self._prices.is_stale(item, PRICE_AGE),
         )
         receive = _items(request["receive"], "receive", _MAX_SIDE_NAMES)
         receive_medals = _count(request.get("receive_medals", 0), "receive_medals")
@@ -131,6 +126,7 @@ class JsonApi:
                 give_medals=_count(request.get("give_medals", 0), "give_medals"),
                 receive_medals=receive_medals,
                 rules=settings.rules,
+                inventory=_inventory(request) if "inventory" in request else None,
             )
         tried = request.get("tried", [])
         if not isinstance(tried, list):
@@ -141,6 +137,7 @@ class JsonApi:
             receive_medals=receive_medals,
             rules=settings.rules,
             tried=[_items(offer, "tried", _MAX_SIDE_NAMES) for offer in tried],
+            medals=_count(request.get("medals", 0), "medals"),
         )
 
     def _session(self, op: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -155,12 +152,9 @@ class JsonApi:
                 raise ValueError(
                     f"names must be a list of at most {_MAX_INVENTORY_NAMES}"
                 )
-            age = _count(
-                request.get("max_age", int(self._settings.max_price_age)), "max_age"
-            )
+            age = _count(request.get("max_age", int(PRICE_AGE)), "max_age")
             wanted = [_text(name, "names") for name in names]
             return {"unknown": self._prices.load(wanted, age)}
-        # An answer about a trade that is over must not touch the current one.
         if "trade" in request and request["trade"] != bot.trade_id:
             return {"command": "wait", "reason": "outdated", "confirmed": False}
         if op == "choose":
@@ -171,7 +165,9 @@ class JsonApi:
                 name: _items(items, "players", _MAX_INVENTORY_NAMES)
                 for name, items in players.items()
             }
-            return _step_dict(bot.choose(owned, _inventory(request)))
+            return _step_dict(
+                bot.choose(owned, _inventory(request), medals=_medals(request))
+            )
         if op == "open":
             return _step_dict(
                 bot.open(
@@ -180,6 +176,7 @@ class JsonApi:
                     None
                     if request.get("target") is None
                     else _text(request["target"], "target"),
+                    medals=_medals(request),
                 )
             )
         if op == "update":
@@ -207,18 +204,11 @@ class JsonApi:
 
 
 def _settings(value: object) -> BotSettings:
-    table = _table(value, "settings")
-    if unknown := table.keys() - _RULES - _BOT:
-        raise ValueError(f"unknown setting: {', '.join(sorted(unknown))}")
-    rules = {name: table[name] for name in table.keys() & _RULES}
-    # Lua sends an empty object as an empty list.
+    table = dict(_table(value, "settings"))
     for name in ("wishlist", "reserve"):
-        if rules.get(name) == []:
-            rules[name] = {}
-    return BotSettings(
-        rules=TradeRules(**rules),
-        **{name: table[name] for name in table.keys() & _BOT},
-    )
+        if table.get(name) == []:
+            table[name] = {}
+    return BotSettings.create(**table)
 
 
 def _step_dict(step: Step) -> dict[str, Any]:
@@ -230,6 +220,7 @@ def _step_dict(step: Step) -> dict[str, Any]:
         "player": step.player,
         "targets": list(step.targets),
         "give": dict(step.give),
+        "give_medals": step.give_medals,
         "verdict": _decision_dict(step.decision) if step.decision else None,
         "options": [_decision_dict(option) for option in step.options],
     }
@@ -241,6 +232,7 @@ def _decision_dict(decision: Decision) -> dict[str, Any]:
         "action": decision.action,
         "reason": decision.reason,
         "give": dict(decision.give),
+        "give_medals": decision.give_medals,
         "items": list(decision.items),
         "suggestions": list(decision.suggestions),
         "skipped": list(decision.skipped),
@@ -262,7 +254,6 @@ def _rounded(number: float | None) -> float | None:
 
 
 def _table(value: object, field: str) -> dict[str, Any]:
-    # Lua cannot tell an empty object from an empty array and sends "[]".
     if value == []:
         return {}
     if not isinstance(value, dict):
@@ -279,7 +270,6 @@ def _text(value: object, field: str) -> str:
 
 
 def _count(value: object, field: str) -> int:
-    # Large whole numbers may arrive as floats, such as 1e+09.
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
@@ -295,6 +285,10 @@ def _items(value: object, field: str, most: int) -> dict[str, int]:
         _text(name, field): _count(count, f"{field}: {name!r}")
         for name, count in table.items()
     }
+
+
+def _medals(request: dict[str, Any]) -> int:
+    return _count(request.get("medals", 0), "medals")
 
 
 def _inventory(request: dict[str, Any]) -> dict[str, int]:

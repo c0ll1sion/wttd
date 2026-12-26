@@ -43,6 +43,7 @@ CATALOGUE = [
     item("Ghost", "Untradable"),
     skin("Dragon Skin", 800, 4.0, "Legendary"),
     skin("Gold Skin", 400),
+    skin("Paint Skin", 140),
     skin("Flag Skin", 60, rarity="Common"),
     skin("Mud Skin", 10, 1.0, "Common"),
     skin("Myth Skin", 20, 1.0, "Mythic"),

@@ -4,9 +4,11 @@ from datetime import datetime
 from ..enums import Reason
 from ..types import Item, PricePoint, TradeRules
 
-# Medals are the easiest thing to trade away.
+HUGE_WIN_PERCENT = 100.0
+
 _MEDAL_DEMAND = 10.0
 _VALUABLE_RARITIES = ("legendary", "mythic")
+_GOOD_SKIN = 150.0
 
 
 def fold(name: str) -> str:
@@ -20,13 +22,17 @@ def is_skin(item: Item) -> bool:
 
 
 def _section(name: str) -> str:
-    # The website writes both "skins" and "skin" for the same section.
     return fold(name).removesuffix("s")
+
+
+def _wished(item: Item, rules: TradeRules) -> bool:
+    names = {fold(name) for name in rules.wishlist}
+    return fold(item.name) in names or fold(item.id) in names
 
 
 def unwanted_kind(item: Item, rules: TradeRules) -> Reason | None:
     """Why the rarity or the section of an item rules it out, if either does."""
-    if {fold(item.name), fold(item.id)} & {fold(name) for name in rules.wishlist}:
+    if _wished(item, rules):
         return None
     rarities = {fold(rarity) for rarity in rules.accept_rarities}
     if rarities and fold(item.rarity) not in rarities:
@@ -43,15 +49,13 @@ def is_cheap_skin(item: Item, rules: TradeRules) -> bool:
         is_skin(item)
         and item.value is not None
         and item.value < rules.cheap_skin_below
-        and item.rarity.casefold() not in _VALUABLE_RARITIES
+        and fold(item.rarity) not in _VALUABLE_RARITIES
     )
 
 
 def is_junk(item: Item, rules: TradeRules) -> bool:
-    """Whether receiving an item is not worth it, whatever comes with it."""
-    if fold(item.name) in {fold(name) for name in rules.wishlist}:
-        return False
-    if is_skin(item) and item.rarity.casefold() in _VALUABLE_RARITIES:
+    """Whether an item is worth nothing to receive."""
+    if _wished(item, rules) or fold(item.rarity) in _VALUABLE_RARITIES:
         return False
     return is_cheap_skin(item, rules) or (
         item.value is not None
@@ -60,9 +64,15 @@ def is_junk(item: Item, rules: TradeRules) -> bool:
     )
 
 
-def _padding(item: Item, rules: TradeRules) -> bool:
-    # A skin you did not ask for, so it must not carry the trade.
-    return is_skin(item) and fold(item.name) not in {fold(n) for n in rules.wishlist}
+def is_random_skin(item: Item, rules: TradeRules) -> bool:
+    """A cheap skin you did not ask for, which must not carry a trade."""
+    return (
+        rules.limit_skins
+        and is_skin(item)
+        and (item.value or 0) < _GOOD_SKIN
+        and fold(item.rarity) not in _VALUABLE_RARITIES
+        and not _wished(item, rules)
+    )
 
 
 def too_many_skins(skins: int, total: int, rules: TradeRules) -> bool:
@@ -75,22 +85,18 @@ def skin_problem(
     receiving: Sequence[tuple[Item, int]], rules: TradeRules
 ) -> Reason | None:
     """What is wrong with the share of skins on the other side, if anything."""
-    if not rules.limit_skins:
-        return None
     total = sum(quantity for _, quantity in receiving)
-    skins = sum(quantity for item, quantity in receiving if _padding(item, rules))
+    skins = sum(n for item, n in receiving if is_random_skin(item, rules))
     if not skins:
         return None
     if skins == total:
         return Reason.SKINS_ONLY
     if too_many_skins(skins, total, rules):
         return Reason.TOO_MANY_SKINS
-    small = total <= rules.small_trade_items
-    wished = {fold(name) for name in rules.wishlist}
-    if small and any(
-        item.demand < rules.min_vehicle_demand
+    if total <= rules.small_trade_items and any(
+        0 < item.demand < rules.min_vehicle_demand
         for item, _ in receiving
-        if not is_skin(item) and fold(item.name) not in wished
+        if not is_skin(item) and not _wished(item, rules)
     ):
         return Reason.WEAK_VEHICLE
     return None
@@ -103,21 +109,27 @@ def skin_padding(
     rules: TradeRules,
 ) -> bool:
     """Whether the trade only adds up because of skins you did not ask for."""
-    if not rules.limit_skins or not any(_padding(i, rules) for i, _ in receiving):
+    if not any(is_random_skin(item, rules) for item, _ in receiving):
         return False
     solid = received_medals + sum(
         (item.value or 0) * quantity
         for item, quantity in receiving
-        if not _padding(item, rules)
+        if not is_random_skin(item, rules)
     )
     return solid * 100 < given * rules.vehicle_cover_percent
 
 
 def side_demand(offer: Sequence[tuple[Item, int]], medals_value: float) -> float | None:
-    """Average demand of one side weighted by value, ``None`` if worth nothing."""
+    """
+    Average demand of one side weighted by value, without unrated items.
+
+    ``None`` if nothing on it is rated.
+    """
     total = medals_value
     weighted = medals_value * _MEDAL_DEMAND
     for item, quantity in offer:
+        if not item.demand:
+            continue
         value = (item.value or 0) * quantity
         total += value
         weighted += value * item.demand
@@ -125,7 +137,7 @@ def side_demand(offer: Sequence[tuple[Item, int]], medals_value: float) -> float
 
 
 def demand_adjustment(
-    rules: TradeRules, given: float | None, received: float | None
+    given: float | None, received: float | None, rules: TradeRules
 ) -> float:
     """Percentage points that demand adds to, or takes off, the needed profit."""
     if not rules.use_demand or given is None or received is None:
@@ -134,9 +146,8 @@ def demand_adjustment(
     return max(change, -rules.demand_gain_discount_percent)
 
 
-def split_penalty(rules: TradeRules, given_count: int, received_count: int) -> float:
+def split_penalty(given_count: int, received_count: int, rules: TradeRules) -> float:
     """Percentage points added for turning fewer items into more."""
-    # Buying items for medals alone is not a split.
     if not given_count:
         return 0.0
     return max(0, received_count - given_count) * rules.split_penalty_percent

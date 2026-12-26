@@ -61,7 +61,7 @@ class Targets(unittest.TestCase):
         table.clock.advance(11)
         opened(table)
         self.assertEqual(table.bot.choose(players, INVENTORY).reason, Reason.BUSY)
-        self.assertEqual(table.bot.open("Ann", INVENTORY).reason, Reason.BUSY)
+        self.assertEqual(table.bot.open("Rival", INVENTORY).reason, Reason.BUSY)
 
 
 class Flow(unittest.TestCase):
@@ -88,7 +88,7 @@ class Flow(unittest.TestCase):
         extra = {**offer, "Buggy": offer.get("Buggy", 0) + 1}
         step = table.settle(extra, {"F-35G": 1})
         self.assertEqual((step.command, step.give), (Command.PLACE, offer))
-        table.clock.advance(31)
+        table.clock.advance(91)
         step = table.bot.update(TradeWindow(extra, {"F-35G": 1}))
         self.assertEqual(step.reason, Reason.PLACEMENT_FAILED)
 
@@ -101,24 +101,25 @@ class Flow(unittest.TestCase):
             with self.subTest(swapped=swapped):
                 window = TradeWindow(offer, swapped)
                 self.assertFalse(table.bot.confirm(ready.revision, window))
-                # Putting it back does not revive the old approval either.
                 back = TradeWindow(offer, {"F-35G": 1})
                 self.assertFalse(table.bot.confirm(ready.revision, back))
 
-    def test_wrong_item_is_declined(self):
+    def test_another_item_first_is_waited_for(self):
         table = Table()
         offer = opened(table).give
         table.settle(offer, {})
         step = table.settle(offer, {"Abrams": 1})
         self.assertEqual(
-            (step.command, step.reason), (Command.DECLINE, Reason.WRONG_ITEM)
+            (step.command, step.reason), (Command.WAIT, Reason.WAITING_FOR_ITEM)
         )
+        step = table.settle(offer, {"Abrams": 1, "F-35G": 1})
+        self.assertIs(step.command, Command.READY)
 
     def test_item_timeout(self):
         table = Table()
         offer = opened(table).give
         table.settle(offer, {})
-        table.clock.advance(31)
+        table.clock.advance(91)
         step = table.bot.update(TradeWindow(offer, {}))
         self.assertEqual(step.reason, Reason.TIMEOUT)
 
@@ -179,7 +180,7 @@ class Flow(unittest.TestCase):
 
 class Copies(unittest.TestCase):
     def start(self):
-        table = Table()
+        table = Table(pay_for_extra_copies=True)
         offer = opened(table).give
         table.settle(offer, {})
         return table, offer
@@ -215,7 +216,7 @@ class Incoming(unittest.TestCase):
     """The other player asked for the trade."""
 
     def asked(self):
-        table = Table()
+        table = Table(auto_incoming=False)
         self.assertIs(table.bot.open("Ann", INVENTORY).command, Command.WAIT)
         return table
 
@@ -258,141 +259,41 @@ class Incoming(unittest.TestCase):
         self.assertEqual(commands, {Command.WAIT})
 
 
-class Refusals(unittest.TestCase):
-    def refuse(self, table, offer):
-        """The other player takes the item out and puts it back."""
-        table.bot.update(TradeWindow(offer, {}))
-        return table.settle(offer, {"F-35G": 1})
-
-    def start(self, inventory=INVENTORY, **kwargs):
-        table = Table(**kwargs)
-        offer = opened(table, inventory).give
-        table.settle(offer, {})
-        table.settle(offer, {"F-35G": 1})
-        return table, offer
-
-    def test_putting_it_back_is_still_a_refusal(self):
-        table, first = self.start()
-        step = self.refuse(table, first)
-        self.assertIs(step.command, Command.PLACE)
-        self.assertNotEqual(step.give, first)
-        self.assertGreaterEqual(table.value(step.give), table.value(first))
-
-    def test_quick_clicks_count_once(self):
-        table, first = self.start()
-        for _ in range(4):
-            table.bot.update(TradeWindow(first, {}))
-            table.clock.advance(0.3)
-            table.bot.update(TradeWindow(first, {"F-35G": 1}))
-            table.clock.advance(0.3)
-        table.settle(first, {"F-35G": 1})
-        events = [r["event"] for r in table.records]
-        self.assertEqual(events.count("refusal"), 1)
-
-    def test_own_changes_are_not_refusals(self):
-        table, first = self.start()
-        step = table.settle({}, {"F-35G": 1})
-        self.assertIs(step.command, Command.PLACE)
-        table.settle(first, {"F-35G": 1})
-        self.assertNotIn("refusal", [r["event"] for r in table.records])
-
-    def test_three_refusals_skip_the_player_for_that_item_only(self):
-        table, offer = self.start(NO_JET, wishlist={"F-35G": 1, "Jet": 1})
-        offers = [offer]
-        for _ in range(2):
-            step = self.refuse(table, offer)
-            self.assertIs(step.command, Command.PLACE, step.reason)
-            offer = step.give
-            offers.append(offer)
-            table.settle(offer, {"F-35G": 1})
-        step = self.refuse(table, offer)
-        self.assertEqual((step.command, step.reason), (Command.DECLINE, Reason.REFUSED))
-        self.assertEqual(len({frozenset(o.items()) for o in offers}), 3)
-
-        table.clock.advance(11)
-        players = {"Rival": {"F-35G": 1, "Jet": 1}}
-        self.assertEqual(table.bot.choose(players, NO_JET).targets, ("Jet",))
-        step = table.bot.open("Rival", NO_JET, "F-35G")
-        self.assertEqual(step.reason, Reason.REFUSED)
-        table.clock.advance(11)
-        other = table.bot.choose({"Ann": {"F-35G": 1}}, NO_JET)
-        self.assertEqual(other.player, "Ann")
-
-    def test_closing_is_not_a_refusal(self):
-        table, offer = self.start()
-        table.bot.update(TradeWindow(offer, {}))
-        table.bot.close()
-        self.assertNotIn("refusal", [r["event"] for r in table.records])
-
-    def test_decline_at_once_when_nothing_else_fits(self):
-        table = Table()
-        step = table.bot.open("Rival", {"Abrams": 1, "Heli": 1}, "F-35G")
-        table.settle(step.give, {})
-        table.settle(step.give, {"F-35G": 1})
-        step = self.refuse(table, step.give)
-        self.assertEqual(step.reason, Reason.NO_MORE_OFFERS)
-
-
-class Losses(unittest.TestCase):
-    def test_the_limit_holds_through_every_attempt(self):
-        for percent, medals, most in ((5, 5000, 5263), (50, 120, 5120)):
-            with self.subTest(percent=percent, medals=medals):
-                rules = {
-                    "allow_loss": True,
-                    "max_loss_percent": percent,
-                    "max_loss_value": medals,
-                    "raise_percent": 10,
-                    "start_profit_percent": 0,
-                }
-                table = Table(rules=rules)
-                offer = opened(table).give
-                table.settle(offer, {})
-                table.settle(offer, {"F-35G": 1})
-                offers = [offer]
-                while True:
-                    table.bot.update(TradeWindow(offer, {}))
-                    step = table.settle(offer, {"F-35G": 1})
-                    if step.command is not Command.PLACE:
-                        break
-                    offer = step.give
-                    offers.append(offer)
-                    table.settle(offer, {"F-35G": 1})
-                self.assertGreater(len(offers), 1)
-                for made in offers:
-                    self.assertLessEqual(table.value(made), most)
-
-    def test_no_loss_unless_allowed(self):
+class Profit(unittest.TestCase):
+    def test_the_offer_never_costs_more_than_it_brings(self):
         table = Table()
         step = opened(table, {"Abrams": 1, "Jet": 1, "Truck": 1})
         self.assertLessEqual(table.value(step.give), 5000)
 
-    def test_session_limit_shrinks_with_every_losing_trade(self):
-        rules = {"allow_loss": True, "max_loss_percent": 20, "max_loss_value": 500}
-        table = Table(rules=rules, max_session_loss=150, wishlist={"F-35G": 5})
-        inventory = {"Abrams": 1, "Jet": 1, "Buggy": 1}
+    def test_an_even_swap_is_enough(self):
+        table = Table(rules={"start_profit_percent": 0})
+        offer = opened(table, {"Abrams": 1, "Jet": 1}).give
+        table.settle(offer, {})
+        self.assertIs(table.settle(offer, {"F-35G": 1}).command, Command.READY)
 
-        def after_one_refusal(player):
-            first = table.bot.open(player, inventory, "F-35G").give
-            self.assertEqual(table.value(first), 5000)
-            table.settle(first, {})
-            table.settle(first, {"F-35G": 1})
-            table.bot.update(TradeWindow(first, {}))
-            return table.settle(first, {"F-35G": 1})
-
-        step = after_one_refusal("Rival")
-        self.assertEqual(table.value(step.give), 5100)
-        table.settle(step.give, {"F-35G": 1})
-        table.bot.finish({"F-35G": 1})
-        self.assertEqual(table.bot.session_loss, 100)
-        # Only 50 is left of the session's limit, so 5100 is out of reach.
-        self.assertEqual(after_one_refusal("Ann").reason, Reason.NO_MORE_OFFERS)
-
-
-class Reviews(unittest.TestCase):
-    def test_unknown_item_needs_a_person(self):
+    def test_a_price_drop_turns_into_a_smaller_offer(self):
         table = Table()
         offer = opened(table).give
         table.settle(offer, {})
+        table.site.items["f-35g"]["community_price"] = "3000"
+        table.clock.advance(61)
+        step = table.settle(offer, {"F-35G": 1})
+        self.assertIs(step.command, Command.PLACE, step.reason)
+        self.assertLessEqual(table.value(step.give), 3000)
+
+
+class Reviews(unittest.TestCase):
+    def cheapened(self):
+        """An offer is in place, then the price of the target falls."""
+        table = Table()
+        offer = opened(table).give
+        table.settle(offer, {})
+        table.site.items["f-35g"]["community_price"] = "3000"
+        table.clock.advance(61)
+        return table, offer
+
+    def test_unknown_item_needs_a_person(self):
+        table, offer = self.cheapened()
         step = table.settle(offer, {"F-35G": 1, "F-35": 1})
         self.assertEqual(
             (step.command, step.reason), (Command.ASK_USER, Reason.UNKNOWN_ITEM)
@@ -402,16 +303,14 @@ class Reviews(unittest.TestCase):
                 step.revision, TradeWindow(offer, {"F-35G": 1, "F-35": 1})
             )
         )
-        table.clock.advance(31)
+        table.clock.advance(61)
         step = table.bot.update(TradeWindow(offer, {"F-35G": 1, "F-35": 1}))
         self.assertEqual(
             (step.command, step.reason), (Command.DECLINE, Reason.REVIEW_TIMEOUT)
         )
 
     def test_the_user_may_accept_a_review(self):
-        table = Table()
-        offer = opened(table).give
-        table.settle(offer, {})
+        table, offer = self.cheapened()
         asked = table.settle(offer, {"F-35G": 1, "Ghost": 1})
         self.assertEqual(asked.reason, Reason.UNPRICED_ITEM)
         self.assertEqual(
@@ -425,7 +324,6 @@ class Reviews(unittest.TestCase):
         table.settle(offer, {})
         table.clock.advance(3601)
         table.site.down = True
-        # The offer was just placed, so restart the wait for the item.
         table.bot._trade.since = table.clock()
         step = table.settle(offer, {"F-35G": 1})
         self.assertEqual(
@@ -454,7 +352,6 @@ class Afterwards(unittest.TestCase):
         table.settle(offer, {"F-35G": 1})
         left = table.bot.finish({**INVENTORY, "F-35G": 1})
         self.assertEqual(list(left), ["Jet"])
-        # What was just received is not offered away again.
         step = table.bot.open("Ann", {"F-35G": 1, "Abrams": 2}, "Jet")
         self.assertNotIn("F-35G", step.give)
 

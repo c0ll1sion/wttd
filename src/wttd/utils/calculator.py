@@ -5,7 +5,6 @@ from ..exceptions import UnpricedItemError
 from ..types import Item
 
 _MEDAL_SHARE_AFTER_TAX = 0.9
-# The website's medal field does not go higher.
 _MAX_MEDALS = 1_000_000_000
 
 

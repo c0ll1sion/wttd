@@ -1,8 +1,9 @@
 from ._version import __version__
 from .client import WttdClient
-from .enums import Action, Command, Currency, Reason, TimeRange, Verdict
+from .enums import Action, Command, Currency, Profile, Reason, TimeRange, Verdict
 from .exceptions import (
     AccessDeniedError,
+    AmbiguousItemError,
     ApiError,
     ItemNotFoundError,
     RateLimitError,
@@ -34,6 +35,7 @@ __all__ = [
     "TRADE_SLOTS",
     "AccessDeniedError",
     "Action",
+    "AmbiguousItemError",
     "ApiError",
     "BotSettings",
     "Command",
@@ -47,6 +49,7 @@ __all__ = [
     "PriceBook",
     "PricePoint",
     "PriceUpdate",
+    "Profile",
     "RateLimitError",
     "Reason",
     "ResponseFormatError",

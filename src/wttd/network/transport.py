@@ -46,8 +46,6 @@ class Transport:
             )
             session.mount(BASE_URL, HTTPAdapter(max_retries=retry))
         self._session = session
-        # Sent per request so that a caller's session is never modified.
-        # The website rejects requests that do not carry its own Origin.
         self._headers = {
             "User-Agent": user_agent,
             "Origin": BASE_URL,
@@ -90,7 +88,6 @@ class Transport:
     def _remember(
         self, key: _CacheKey, response: requests.Response, payload: Any
     ) -> None:
-        # Keep the payload for as long as the website's Cache-Control allows.
         max_age = _MAX_AGE.search(response.headers.get("Cache-Control", ""))
         if not max_age:
             return

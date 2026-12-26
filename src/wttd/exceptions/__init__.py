@@ -6,10 +6,11 @@ from .api import (
     TransportError,
 )
 from .base import WttdError
-from .items import ItemNotFoundError, UnpricedItemError
+from .items import AmbiguousItemError, ItemNotFoundError, UnpricedItemError
 
 __all__ = [
     "AccessDeniedError",
+    "AmbiguousItemError",
     "ApiError",
     "ItemNotFoundError",
     "RateLimitError",

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "wttd-client"
 dynamic = ["version"]
-description = "Unofficial typed Python client and CLI for wttd.trade (War Tycoon Trading Database)"
+description = "War Tycoon trade values, verdicts and trade bot logic: an unofficial client for wttd.trade"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -32,7 +32,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/c0ll1sion/wttd"
 Issues = "https://github.com/c0ll1sion/wttd/issues"
-Documentation = "https://github.com/c0ll1sion/wttd/blob/main/docs/reference.md"
+Documentation = "https://github.com/c0ll1sion/wttd/blob/main/docs/README.md"
 "WTTD website" = "https://wttd.trade"
 
 [project.scripts]
@@ -47,6 +47,9 @@ dev = [
 
 [tool.hatch.version]
 path = "src/wttd/_version.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/wttd", "/tests", "/docs"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/wttd"]

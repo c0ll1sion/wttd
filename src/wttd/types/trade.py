@@ -13,7 +13,6 @@ _FAIR_LOSS_LIMIT = -5
 
 
 def _round(medals: float) -> int:
-    # JavaScript's Math.round, which rounds halves up.
     return math.floor(medals + 0.5)
 
 
@@ -71,6 +70,5 @@ class TradeResult:
             )
         if gain >= _FAIR_LOSS_LIMIT:
             return Verdict.FAIR
-        # The website measures how bad a loss is against what is received.
         loss = 100 * abs(self.profit / self.received)
         return next((v for floor, v in _LOSS_TIERS if loss >= floor), Verdict.LOSS)

@@ -22,10 +22,9 @@ class Rules(unittest.TestCase):
         )
         return decision
 
-    def test_only_skins_are_junk(self):
-        self.check(
-            {"Buggy": 1}, {"Dragon Skin": 1, "Gold Skin": 1}, DECLINE, Reason.SKINS_ONLY
-        )
+    def test_only_random_skins_are_refused(self):
+        self.check({"Buggy": 1}, {"Paint Skin": 2}, DECLINE, Reason.SKINS_ONLY)
+        self.check({"Buggy": 1}, {"Dragon Skin": 1, "Gold Skin": 1}, ACCEPT, Reason.OK)
 
     def test_a_skin_you_asked_for_is_not_junk(self):
         self.check(
@@ -36,70 +35,66 @@ class Rules(unittest.TestCase):
             wishlist={"Gold Skin": 1},
         )
 
-    def test_cheap_skins_spoil_a_trade_unless_legendary_or_mythic(self):
-        self.check(
-            {"Buggy": 1},
-            {"Jet": 1, "Flag Skin": 1, "Mud Skin": 1},
-            DECLINE,
-            Reason.JUNK_ITEM,
-        )
-        self.check({"Buggy": 1}, {"Jet": 1, "Liked Skin": 1}, DECLINE, Reason.JUNK_ITEM)
-        self.check({"Buggy": 1}, {"Jet": 1, "Myth Skin": 1}, ACCEPT, Reason.OK)
-
-    def test_junk_vehicle(self):
+    def test_a_cheap_freebie_never_spoils_a_trade(self):
+        for freebie in ("Flag Skin", "Mud Skin", "Liked Skin", "Scrap"):
+            with self.subTest(freebie=freebie):
+                self.check({"Buggy": 1}, {"Jet": 1, freebie: 1}, ACCEPT, Reason.OK)
         decision = self.check(
-            {"Buggy": 1}, {"Jet": 1, "Scrap": 1}, DECLINE, Reason.JUNK_ITEM
+            {"Buggy": 1}, {"Mud Skin": 1, "Scrap": 1}, DECLINE, Reason.JUNK_ITEM
         )
-        self.assertEqual(decision.items, ("Scrap",))
-        self.check(
-            {"Buggy": 1}, {"Jet": 1, "Scrap": 1}, ACCEPT, Reason.OK, reject_junk=False
-        )
+        self.assertEqual(decision.items, ("Mud Skin", "Scrap"))
 
-    def test_large_trades_take_few_skins(self):
+    def test_one_more_random_skin_never_spoils_a_trade(self):
+        give = {"Buggy": 2, "Rifle": 1}
+        for skins in range(1, 30):
+            with self.subTest(skins=skins):
+                receive = {"Truck": 1, "Paint Skin": skins}
+                self.check(give, receive, ACCEPT, Reason.OK)
+        give, solid = {"Paint Skin": 3}, {"Rifle": 1, "Buggy": 2}
+        for skins in range(1, 30):
+            with self.subTest(skins=skins):
+                receive = {**solid, "Paint Skin": skins}
+                self.check(give, receive, ACCEPT, Reason.OK)
+
+    def test_a_skin_next_to_medals_is_a_bonus(self):
+        decision = self.client.decide_trade(
+            {"Jet": 1}, {"Flag Skin": 1}, receive_medals=2600
+        )
+        self.assertEqual((decision.action, decision.reason), (ACCEPT, Reason.OK))
+        decision = self.client.decide_trade(
+            {"Jet": 1}, {"Paint Skin": 20}, receive_medals=100
+        )
+        self.assertEqual(decision.reason, Reason.SKINS_ONLY)
+
+    def test_junk_counts_as_nothing(self):
+        decision = self.check({"Buggy": 1}, {"Jet": 1, "Scrap": 1}, ACCEPT, Reason.OK)
+        self.assertEqual(decision.trade.received, 2000)
+
+    def test_large_trades_take_few_random_skins_to_pay(self):
         solid = {"Jet": 4, "Heli": 2}
+        give = {"F-35I": 1, "Jet": 1, "Buggy": 2}
+        self.check(give, {**solid, "Paint Skin": 2}, ACCEPT, Reason.OK)
+        receive = {**solid, "Paint Skin": 3}
+        self.check(give, receive, ACCEPT, Reason.OK)
+        give = {**give, "Buggy": 3}
+        self.check(give, receive, DECLINE, Reason.TOO_MANY_SKINS)
         self.check(
-            {"Buggy": 1},
-            {**solid, "Gold Skin": 2},
-            ACCEPT,
-            Reason.OK,
-            split_penalty_percent=0,
-        )
-        self.check(
-            {"Buggy": 1}, {**solid, "Gold Skin": 3}, DECLINE, Reason.TOO_MANY_SKINS
-        )
-        self.check(
-            {"Buggy": 1}, {"Jet": 1, "Gold Skin": 2}, DECLINE, Reason.TOO_MANY_SKINS
+            {"Jet": 1, "Buggy": 2},
+            {"Jet": 1, "Paint Skin": 2},
+            DECLINE,
+            Reason.TOO_MANY_SKINS,
         )
 
     def test_small_trade_half_skins_needs_a_wanted_vehicle(self):
+        self.check({"Tank": 1}, {"Jet": 1, "Gold Skin": 1}, ACCEPT, Reason.OK)
         self.check(
-            {"Tank": 1},
-            {"Jet": 1, "Gold Skin": 1},
-            ACCEPT,
-            Reason.OK,
-            use_demand=False,
-            split_penalty_percent=0,
-        )
-        self.check(
-            {"Tank": 1},
-            {"Wreck": 1, "Gold Skin": 1},
-            DECLINE,
-            Reason.WEAK_VEHICLE,
-            use_demand=False,
+            {"Tank": 1}, {"Wreck": 1, "Paint Skin": 1}, DECLINE, Reason.WEAK_VEHICLE
         )
 
-    def test_skins_may_not_carry_the_price(self):
-        rules = {"use_demand": False, "split_penalty_percent": 0}
-        self.check(
-            {"Jet": 1},
-            {"Heli": 1, "Dragon Skin": 1},
-            DECLINE,
-            Reason.SKIN_PADDING,
-            **rules,
-        )
-        self.check(
-            {"Heli": 1}, {"Heli": 1, "Dragon Skin": 1}, ACCEPT, Reason.OK, **rules
-        )
+    def test_random_skins_may_not_carry_the_price(self):
+        receive = {"Rifle": 2, "Paint Skin": 2}
+        self.check({"Truck": 1, "Buggy": 1}, receive, DECLINE, Reason.SKIN_PADDING)
+        self.check({"Buggy": 4}, receive, ACCEPT, Reason.OK)
 
     def test_unknown_or_unpriced_is_never_zero(self):
         self.check({"Buggy": 1}, {"F-35": 1}, REVIEW, Reason.UNKNOWN_ITEM)
@@ -117,57 +112,17 @@ class Rules(unittest.TestCase):
             keep=["vehicles-tank"],
         )
 
-    def test_loss_only_for_a_wishlist_item_and_within_both_limits(self):
-        wish = {"F-35G": 1}
-        self.check(
-            {"Abrams": 1, "Jet": 1, "Buggy": 2},
-            {"F-35G": 1},
-            DECLINE,
-            Reason.LOW_PROFIT,
-            wishlist=wish,
-        )
-        self.check(
-            {"Abrams": 1, "Jet": 1, "Buggy": 2},
-            {"F-35G": 1},
-            ACCEPT,
-            Reason.OK,
-            wishlist=wish,
-            allow_loss=True,
-        )
-        self.check(
-            {"Abrams": 1, "Jet": 1, "Truck": 1},
-            {"F-35G": 1},
-            DECLINE,
-            Reason.LOSS_LIMIT,
-            wishlist=wish,
-            allow_loss=True,
-        )
-        self.check(
-            {"Abrams": 1, "Jet": 1, "Buggy": 2},
-            {"F-35G": 1},
-            DECLINE,
-            Reason.LOSS_LIMIT,
-            wishlist=wish,
-            allow_loss=True,
-            max_loss_value=150,
-        )
+    def test_no_loss_unless_you_ask_for_one(self):
+        give = {"Abrams": 1, "Jet": 1, "Buggy": 1}
+        self.check(give, {"F-35G": 1}, DECLINE, Reason.LOW_PROFIT)
+        self.check(give, {"F-35G": 1}, ACCEPT, Reason.OK, min_profit_percent=-5)
+        self.check({"Abrams": 1, "Jet": 1}, {"F-35G": 1}, ACCEPT, Reason.OK)
 
-    def test_unwanted_extras_are_not_counted(self):
+    def test_extras_count_for_the_trade(self):
+        rules = TradeRules(wishlist={"F-35G": 1})
         receive = {"F-35G": 1, "Abrams": 1}
-        rules = {"wishlist": {"F-35G": 1}}
-        self.check({"F-35I": 1}, receive, DECLINE, Reason.LOW_PROFIT, **rules)
-        self.check(
-            {"F-35I": 1},
-            receive,
-            DECLINE,
-            Reason.LOW_PROFIT,
-            **rules,
-            count_unwanted_items=False,
-        )
-        decision = self.client.decide_trade(
-            {"Heli": 1}, receive, rules=TradeRules(**rules)
-        )
-        self.assertEqual(decision.trade.received, 5000)
+        decision = self.client.decide_trade({"Heli": 1}, receive, rules=rules)
+        self.assertEqual(decision.trade.received, 8000)
 
     def test_every_copy_of_a_wish_is_counted(self):
         rules = TradeRules(wishlist={"F-35G": 1})
@@ -191,7 +146,6 @@ class Rules(unittest.TestCase):
         self.assertEqual(
             (decision.reason, decision.items), (Reason.UNWANTED_RARITY, ("Plain",))
         )
-        # What you wished for is taken whatever its rarity.
         self.assertIs(judge({"Plain": 1}, wishlist={"Plain": 1}).action, ACCEPT)
 
     def test_only_accepted_sections_are_taken(self):

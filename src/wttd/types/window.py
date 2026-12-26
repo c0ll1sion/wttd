@@ -1,7 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-# The game's cells on one side of the trade window. Copies of an item share one.
 TRADE_SLOTS = 12
 
 
@@ -31,7 +30,6 @@ class TradeWindow:
     receive_medals: int = 0
 
     def __post_init__(self) -> None:
-        # Copies, so that a caller who reuses its dicts cannot hide a change.
         object.__setattr__(self, "give", dict(self.give))
         object.__setattr__(self, "receive", dict(self.receive))
         counts = [*self.give.values(), *self.receive.values()]

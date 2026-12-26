@@ -28,6 +28,26 @@ class ItemNotFoundError(WttdError):
         """Similar names returned by the website."""
 
 
+class AmbiguousItemError(ItemNotFoundError):
+    """
+    Several items share the name, so its price would be a guess.
+
+    Its ``suggestions`` are their ids; use one of them instead of the name.
+
+    **Usage**
+
+    .. code-block:: python
+
+        from wttd import AmbiguousItemError, WttdClient
+
+        with WttdClient() as wttd:
+            try:
+                wttd.find("BTR-80")
+            except AmbiguousItemError as error:
+                print("Pick an id:", error.suggestions)
+    """
+
+
 class UnpricedItemError(WttdError):
     """
     The operation needs a price and the item has none.

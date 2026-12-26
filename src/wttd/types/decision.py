@@ -40,5 +40,7 @@ class Decision:
     """Demand of what you receive, weighted by value."""
     give: Mapping[str, int] = field(default_factory=dict, hash=False)
     """Items to put into the trade, for :attr:`~wttd.Action.OFFER`."""
+    give_medals: int = 0
+    """Medals to put in with them."""
     skipped: tuple[str, ...] = ()
     """Inventory names that could not be used: unknown or without a price."""

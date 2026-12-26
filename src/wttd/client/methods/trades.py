@@ -47,7 +47,6 @@ class TradeMethods(ItemMethods):
                 if result.profit > 0:
                     print("Accept")
         """
-        # Reject impossible offers before spending requests on name lookups.
         check_offer(give.values(), give_medals)
         check_offer(receive.values(), receive_medals)
         return TradeResult(
@@ -56,5 +55,4 @@ class TradeMethods(ItemMethods):
         )
 
     def _resolve_offer(self, offer: Offer) -> list[tuple[Item, int]]:
-        # Pairs, not a dict: two spellings of one name must both be counted.
         return [(self._resolve(ref), quantity) for ref, quantity in offer.items()]

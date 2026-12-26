@@ -7,7 +7,6 @@ from ..types import Item, PriceUpdate
 
 
 def print_json(data: Any) -> None:
-    # ASCII escapes keep the output intact whatever the console encoding is.
     print(json.dumps(data, default=datetime.isoformat), flush=True)
 
 

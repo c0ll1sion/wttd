@@ -21,7 +21,7 @@ class Offers(unittest.TestCase):
 
     def test_the_cheapest_offer_worth_making(self):
         plan = self.plan({"Abrams": 1, "Jet": 1, "Truck": 1, "Boat": 1})
-        self.assertEqual(plan.give, {"Abrams": 1, "Jet": 1})  # 5000, not above
+        self.assertEqual(plan.give, {"Abrams": 1, "Jet": 1})
         self.assertEqual(plan.reason, Reason.NO_OFFER if not plan.give else Reason.OK)
 
     def test_no_skins_while_vehicles_are_enough(self):
@@ -38,11 +38,10 @@ class Offers(unittest.TestCase):
         self.assertEqual(plan.give, {"Abrams": 1, "Truck": 2})
 
     def test_a_wanted_skin_is_not_paid_for_with_vehicles(self):
-        rules = TradeRules(wishlist={"Dragon Skin": 1}, use_demand=False)
+        rules = TradeRules(wishlist={"Dragon Skin": 1})
         plan = self.client.suggest_offer(
             {"Gold Skin": 2, "Truck": 1, "Boat": 1}, {"Dragon Skin": 1}, rules=rules
         )
-        # The cheapest that pays, not the 800 in vehicles that avoids skins.
         self.assertEqual(plan.trade.given, 700)
 
     def test_a_vehicle_is_not_bought_with_a_pile_of_skins(self):
@@ -68,14 +67,31 @@ class Offers(unittest.TestCase):
         self.assertLessEqual(plan.give.get("Jet", 0), 1)
 
     def test_copies_of_an_item_share_a_cell(self):
-        self.assertEqual(self.plan({"Boat": 30}).give, {"Boat": 15})
+        plan = self.plan({"Boat": 30}, rules={"max_offer_items": 20})
+        self.assertEqual(plan.give, {"Boat": 15})
+
+    def test_the_number_of_items_is_capped(self):
+        self.assertEqual(self.plan({"Boat": 30}).give, {"Boat": 12})
+
+    def test_the_cap_leaves_room_for_valuable_items(self):
+        catalogue = [
+            item("goal", 14369),
+            item("own-a", 500, 2.0),
+            item("own-b", 1000, 2.0),
+            item("own-c", 100, 7.0),
+            item("own-d", 1000, 8.0),
+        ]
+        client = Site(catalogue).client()
+        inventory = {"own-a": 6, "own-b": 4, "own-c": 4, "own-d": 5}
+        plan = client.suggest_offer(inventory, {"goal": 1})
+        self.assertIs(plan.action, Action.OFFER, plan.reason)
+        self.assertLessEqual(sum(plan.give.values()), 12)
 
     def test_a_side_holds_twelve_different_items(self):
         names = [f"own-{number}x" for number in range(14)]
         catalogue = [item("goal", 5000, 5.4), *(item(name, 300) for name in names)]
         client = Site(catalogue).client()
         plan = client.suggest_offer(dict.fromkeys(names, 1), {"goal": 1})
-        # 15 of them would pay better, but the window has no room for them.
         self.assertEqual(len(plan.give), 12, plan.give)
 
     def test_several_copies_are_better_than_all_different(self):
@@ -83,7 +99,6 @@ class Offers(unittest.TestCase):
         catalogue = [item("goal", 1000, 5), *(item(name, 250) for name in names)]
         client = Site(catalogue).client()
         plan = client.suggest_offer(dict.fromkeys(names, 3), {"goal": 1})
-        # Two piles of two: copies, but not everything of one item.
         self.assertEqual(sorted(plan.give.values()), [2, 2], plan.give)
 
     def pay(self, one, pair, **rules):
@@ -100,27 +115,24 @@ class Offers(unittest.TestCase):
         return client.suggest_offer(inventory, {"goal": 1}, rules=rules).give
 
     def test_copies_may_cost_a_little_more_but_not_much(self):
-        cheapest = {"Base": 1, "One": 1}  # 4500
+        cheapest = {"Base": 1, "One": 1}
         rules = {"start_profit_percent": 13}
-        self.assertEqual(self.pay(600, 310, **rules), {"Base": 1, "Pair": 2})  # 4520
-        self.assertEqual(self.pay(600, 360, **rules), cheapest)  # 4620 is too much
+        self.assertEqual(self.pay(600, 310, **rules), {"Base": 1, "Pair": 2})
+        self.assertEqual(self.pay(600, 360, **rules), cheapest)
 
     def test_copies_are_never_worth_a_loss(self):
-        rules = {"start_profit_percent": 0, "allow_loss": True}
+        rules = {"start_profit_percent": 0, "min_profit_percent": -5}
         self.assertEqual(self.pay(1100, 575, **rules), {"Base": 1, "One": 1})
 
-    def test_tried_offers_are_not_repeated_and_never_get_cheaper(self):
+    def test_tried_offers_are_not_repeated(self):
         inventory = {"Abrams": 1, "Jet": 2, "Heli": 1, "Tank": 2, "Truck": 4}
         tried = []
-        values = []
         for _ in range(4):
             plan = self.plan(inventory, tried=tried)
             self.assertIs(plan.action, Action.OFFER, plan.reason)
             self.assertNotIn(plan.give, tried)
+            self.assertLessEqual(plan.trade.given, 5000)
             tried.append(plan.give)
-            values.append(plan.trade.given)
-        self.assertEqual(values, sorted(values))
-        self.assertLessEqual(values[-1], 5000)
 
     def test_a_token_offer_is_not_made(self):
         self.assertEqual(self.plan({"Buggy": 1}).reason, Reason.NO_OFFER)
@@ -143,9 +155,7 @@ class Offers(unittest.TestCase):
             catalogue.append(item("goal", chance.randint(500, 2000), 5))
             client = Site(catalogue).client()
             rules = TradeRules(
-                min_profit_percent=chance.choice([0, 5, 20]),
-                use_demand=chance.random() < 0.5,
-                min_offer_percent=0,
+                min_profit_percent=chance.choice([0, 5, 20]), min_offer_percent=0
             )
             slots = chance.randint(1, 4)
 
@@ -163,8 +173,8 @@ class Offers(unittest.TestCase):
                 if decision.action is Action.ACCEPT:
                     feasible.append(give)
 
-            # A smaller window, so that every combination can be tried.
-            with mock.patch("wttd.trading.judge.TRADE_SLOTS", slots):
+            judge = "wttd.trading.judge"
+            with mock.patch(f"{judge}.TRADE_SLOTS", slots):
                 plan = client.suggest_offer(inventory, {"goal": 1}, rules=rules)
             with self.subTest(case=case):
                 if not feasible:

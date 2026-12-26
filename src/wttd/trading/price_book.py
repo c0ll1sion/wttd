@@ -9,15 +9,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..enums import TimeRange
-from ..exceptions import ItemNotFoundError, WttdError
+from ..exceptions import AmbiguousItemError, ItemNotFoundError, WttdError
 from ..types import Item, PricePoint
 from ..utils import fold
 
 if TYPE_CHECKING:
     from ..client import WttdClient
 
-# An unknown name is not asked about again for this many seconds.
+PRICE_AGE = 3600.0
 _UNKNOWN_TTL = 600.0
+_HISTORY_TTL = 3600.0
 
 _log = logging.getLogger("wttd.prices")
 
@@ -59,6 +60,8 @@ class PriceBook:
         self._lock = threading.Lock()
         self._items: dict[str, tuple[Item, float]] = {}
         self._unknown: dict[str, tuple[float, list[str]]] = {}
+        self._named: dict[str, set[str]] = {}
+        self._histories: dict[str, tuple[float, list[PricePoint]]] = {}
         self._load()
 
     def find(self, reference: str | Item, max_age: float) -> Item:
@@ -69,6 +72,7 @@ class PriceBook:
         :param max_age: Seconds after which the price is fetched again.
         :return: The item, possibly stale if the website cannot be asked.
         :raises ItemNotFoundError: If the website has no such item.
+        :raises AmbiguousItemError: If several items have this name.
         :raises WttdError: If it cannot be asked and nothing is cached.
 
         **Usage**
@@ -84,6 +88,7 @@ class PriceBook:
             return reference
         key = fold(reference)
         with self._lock:
+            self._check(key, reference)
             entry = self._items.get(key)
             if entry and self._clock() - entry[1] <= max_age:
                 return entry[0]
@@ -98,6 +103,7 @@ class PriceBook:
             raise
         with self._lock:
             self._store(results)
+            self._check(key, reference)
             for item in results:
                 if key in (fold(item.name), fold(item.id)):
                     return item
@@ -160,7 +166,7 @@ class PriceBook:
 
     def history(self, item: Item) -> list[PricePoint]:
         """
-        Get the whole price history of an item from the website.
+        Get the whole price history of an item, kept for an hour.
 
         :param item: The item.
         :return: Price points, the oldest first.
@@ -174,13 +180,27 @@ class PriceBook:
 
             with WttdClient() as wttd:
                 prices = PriceBook(wttd)
-                print(len(prices.history(prices.find("BTR-80", max_age=600))))
+                item = prices.find("BTR-80", max_age=600)
+                print(len(prices.history(item)))
         """
-        return self._client.price_history(item, TimeRange.ALL)
+        with self._lock:
+            kept = self._histories.get(item.id)
+            if kept and self._clock() - kept[0] <= _HISTORY_TTL:
+                return list(kept[1])
+        points = self._client.price_history(item, TimeRange.ALL)
+        with self._lock:
+            self._histories[item.id] = (self._clock(), points)
+        return list(points)
+
+    def _check(self, key: str, reference: str) -> None:
+        ids = self._named.get(key, set())
+        if len(ids) > 1:
+            raise AmbiguousItemError(reference, sorted(ids))
 
     def _store(self, items: list[Item]) -> None:
         now = self._clock()
         for item in items:
+            self._named.setdefault(fold(item.name), set()).add(item.id)
             self._items[fold(item.name)] = self._items[fold(item.id)] = (item, now)
             self._unknown.pop(fold(item.name), None)
         if self._path and items:
@@ -204,6 +224,7 @@ class PriceBook:
                 at = float(row.pop("fetched_at"))
                 item = Item(**row)
                 self._items[fold(item.name)] = self._items[fold(item.id)] = (item, at)
+                self._named.setdefault(fold(item.name), set()).add(item.id)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             _log.warning("Ignoring the price file %s: %s", self._path, error)
             self._items.clear()
