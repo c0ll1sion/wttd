@@ -1,9 +1,10 @@
+import contextlib
 import json
 import logging
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 from ..enums import Action, Command, Reason
 from ..exceptions import ItemNotFoundError, WttdError
 from ..types import (
+    TRADE_SLOTS,
     BotSettings,
     Decision,
     Step,
@@ -18,7 +20,15 @@ from ..types import (
     TradeWindow,
     Wish,
 )
-from ..utils import HUGE_WIN_PERCENT, check_offer, fold, is_junk, is_random_skin
+from ..utils import (
+    HUGE_WIN_PERCENT,
+    check_offer,
+    fold,
+    is_item_id,
+    is_junk,
+    is_random_skin,
+    is_vehicle,
+)
 from .judge import Judge
 from .price_book import PRICE_AGE, PriceBook
 
@@ -29,7 +39,10 @@ _REQUEST_COOLDOWN = 10.0
 _REFUSAL_MEMORY = 3600.0
 _STALE_TIMEOUT = 30.0
 _MAX_OFFERS = 10
+_PATIENCE = 20.0
+_EXTRA_PRICE_SWING = 40.0
 _OPTIONS = 3
+_SIMILAR = 5
 _PROFIT_CANDIDATES = 10
 _PRICE_REASONS = {
     Reason.LOW_PROFIT,
@@ -63,6 +76,15 @@ class _Refusal:
     at: float
 
 
+@dataclass(frozen=True)
+class _Base:
+    offer: dict[str, int]
+    medals: int
+    value: float
+    basis: _Basis | None
+    targets: _Wanted
+
+
 @dataclass
 class _Trade:
     id: str
@@ -82,6 +104,11 @@ class _Trade:
     offer_value: float = 0.0
     offers: list[dict[str, int]] = field(default_factory=list)
     offers_made: int = 0
+    base: _Base | None = None
+    extras: _Wanted = field(default_factory=dict)
+    extras_tried: _Wanted = field(default_factory=dict)
+    extra_offers: list[dict[str, int]] = field(default_factory=list)
+    leaders: tuple[str, ...] | None = None
     window: TradeWindow | None = None
     revision: int = 0
     changed_at: float = float("-inf")
@@ -221,7 +248,9 @@ class TradeBot:
             if now - self._requested_at < _REQUEST_COOLDOWN:
                 return Step(command=Command.IDLE, reason=Reason.COOLDOWN)
             try:
-                found = self._target(players, dict(inventory), medals, now)
+                self._learn({name for items in players.values() for name in items})
+                owned = {who: self._named(items) for who, items in players.items()}
+                found = self._target(owned, self._named(inventory), medals, now)
             except WttdError:
                 return Step(command=Command.IDLE, reason=Reason.PRICES_UNAVAILABLE)
             if not found:
@@ -278,7 +307,9 @@ class TradeBot:
                 if current.player == player and now - current.seen <= _STALE_TIMEOUT:
                     return Step(command=Command.WAIT, reason=Reason.BUSY)
                 self._end(current, "replaced")
-            owned = dict(inventory)
+            self._learn(inventory)
+            owned = self._named(inventory)
+            target = None if target is None else self._name(target)
             trade = _Trade(
                 id=uuid.uuid4().hex[:8],
                 player=player,
@@ -318,8 +349,11 @@ class TradeBot:
             trade = self._trade
             if trade is None:
                 return Step(command=Command.IDLE, reason=Reason.NO_TRADE)
+            window = self._read(window)
             now = trade.seen = self._clock()
             if window != trade.window:
+                if self._learn(window.receive):
+                    trade.rules = self._rules(trade.inventory)
                 self._observe(trade, window, now)
             return self._guard(trade, lambda: self._advance(trade, now))
 
@@ -358,9 +392,38 @@ class TradeBot:
                 return Step(command=Command.IDLE, reason=Reason.NO_TRADE)
             trade.approved = trade.reviewed = revision
             trade.since = now
-            if self._settings.test_mode:
-                return self._step(Command.WAIT, Reason.TEST_MODE)
-            return self._step(Command.READY, Reason.OK)
+            return self._approve()
+
+    def another_offer(self) -> Step:
+        """
+        Replace your offer with a different one that is just as acceptable.
+
+        The new offer may be worth more or less than the last one. Offers already
+        made in this trade are not repeated, unless the other side changes.
+
+        :return: ``place`` with the new offer, or ``wait`` with the reason
+            ``no_more_offers`` if there is none and the last one stays. With
+            ``auto_incoming`` off, ``advise`` with other options.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import BotSettings, PriceBook, TradeBot, TradeRules
+            from wttd import WttdClient
+
+            settings = BotSettings(rules=TradeRules(wishlist={"BTR-80": 1}))
+            with WttdClient() as wttd:
+                bot = TradeBot(PriceBook(wttd), settings)
+                bot.open("SomePlayer", {"Gold Rush": 2, "Ice Lake": 1}, "BTR-80")
+                print(bot.another_offer().reason)
+        """
+        with self._lock:
+            trade = self._trade
+            if trade is None:
+                return Step(command=Command.IDLE, reason=Reason.NO_TRADE)
+            now = trade.seen = self._clock()
+            return self._guard(trade, lambda: self._replace(trade, now))
 
     def confirm(self, revision: int, window: TradeWindow) -> bool:
         """
@@ -387,11 +450,12 @@ class TradeBot:
             trade = self._trade
             if trade is None:
                 return False
+            window = self._read(window)
             now = trade.seen = self._clock()
             if window != trade.window:
                 self._observe(trade, window, now)
                 return False
-            if self._settings.test_mode:
+            if self._settings.test_mode or self._settings.collect_vehicles:
                 return False
             if not trade.approved == trade.revision == revision:
                 return False
@@ -400,6 +464,7 @@ class TradeBot:
             try:
                 decision = self._evaluate(trade, window)
             except WttdError:
+                trade.approved = None
                 return False
             trade.decision = decision
             if decision.action is not Action.ACCEPT:
@@ -437,9 +502,9 @@ class TradeBot:
                 if trade.approved == trade.revision and numbers:
                     self._session_loss += max(0, -numbers.profit)
                 self._trade = None
-            owned = {fold(name): count for name, count in inventory.items()}
+            owned = {fold(n): count for n, count in self._named(inventory).items()}
             for name, wish in list(self._wishlist.items()):
-                if owned.get(fold(name), 0) >= wish.quantity:
+                if owned.get(fold(self._name(name)), 0) >= wish.quantity:
                     del self._wishlist[name]
                     self._acquired[name] = wish.quantity
             return dict(self._wishlist)
@@ -466,6 +531,37 @@ class TradeBot:
         """Identifier of the open trade."""
         trade = self._trade
         return trade.id if trade else None
+
+    def _name(self, name: str) -> str:
+        if not is_item_id(name):
+            return name
+        try:
+            found = self._prices.find(name, PRICE_AGE).name
+            self._prices.find(found, PRICE_AGE)
+        except WttdError:
+            return name
+        return found
+
+    def _learn(self, names: Iterable[str]) -> bool:
+        wished = [name for name in self._wishlist if is_item_id(name)]
+        unknown = [name for name in wished if self._name(name) == name]
+        if not unknown:
+            return False
+        with contextlib.suppress(WttdError):
+            self._prices.load(names, PRICE_AGE)
+        return any(self._name(name) != name for name in unknown)
+
+    def _named(self, items: Mapping[str, int]) -> dict[str, int]:
+        named: dict[str, int] = {}
+        for name, count in items.items():
+            known = self._name(name)
+            named[known] = named.get(known, 0) + count
+        return named
+
+    def _read(self, window: TradeWindow) -> TradeWindow:
+        return replace(
+            window, give=self._named(window.give), receive=self._named(window.receive)
+        )
 
     def _judge(self, age: float = PRICE_AGE) -> Judge:
         return Judge(
@@ -495,6 +591,7 @@ class TradeBot:
         reserve = dict(rules.reserve)
         missing = {}
         for name, wish in self._wishlist.items():
+            name = self._name(name)
             reserve[name] = max(reserve.get(name, 0), wish.quantity)
             count = wish.quantity - owned.get(fold(name), 0)
             if count > 0:
@@ -504,13 +601,18 @@ class TradeBot:
         return replace(rules, wishlist=missing, reserve=reserve)
 
     def _ask(self, trade: _Trade, target: str) -> Step:
-        trade.targets = self._pays(trade.rules, {target: 1})
+        trade.targets = self._pays(trade, {target: 1})
         if not trade.targets:
             return self._decline(trade, Reason.WRONG_ITEM)
         return self._build(trade, _basis_of("items", trade.targets))
 
-    def _pays(self, rules: TradeRules, items: Mapping[str, int]) -> _Wanted:
+    def _pays(self, trade: _Trade, items: Mapping[str, int]) -> _Wanted:
+        rules = trade.rules
         wishes = {fold(name): wish for name, wish in rules.wishes.items()}
+        wished = any(
+            count > 0 and fold(name) in wishes for name, count in items.items()
+        )
+        for_profit = self._settings.just_profit and not wished
         paid = {}
         for name, count in items.items():
             key = fold(name)
@@ -520,9 +622,26 @@ class TradeBot:
                 if not self._settings.pay_for_extra_copies:
                     count = min(count, wishes[key].quantity)
                 paid[key] = (name, count)
-            elif self._settings.just_profit and not self._is_filler(name, rules):
+            elif self._is_new_vehicle(trade, name):
+                paid[key] = (name, count if self._settings.pay_for_extra_copies else 1)
+            elif for_profit and not self._is_filler(name, rules):
                 paid[key] = (name, count)
         return paid
+
+    def _is_new_vehicle(self, trade: _Trade, name: str) -> bool:
+        if not self._settings.collect_vehicles or not trade.incoming:
+            return False
+        if any(count and fold(n) == fold(name) for n, count in trade.inventory.items()):
+            return False
+        try:
+            item = self._prices.find(name, PRICE_AGE)
+        except ItemNotFoundError:
+            return False
+        return (
+            is_vehicle(item)
+            and item.value is not None
+            and not is_junk(item, trade.rules)
+        )
 
     def _is_filler(self, name: str, rules: TradeRules) -> bool:
         try:
@@ -535,8 +654,31 @@ class TradeBot:
         rules = trade.rules
         if paid.keys() & {fold(name) for name in rules.wishlist}:
             return rules
+        if any(self._is_new_vehicle(trade, name) for name, _ in paid.values()):
+            return rules
+        return self._for_profit(rules, self._leaders(trade))
+
+    def _for_profit(self, rules: TradeRules, leaders: tuple[str, ...]) -> TradeRules:
         least = max(rules.min_profit_percent, self._settings.just_profit_percent)
-        return replace(rules, min_profit_percent=least)
+        return _protecting(replace(rules, min_profit_percent=least), leaders)
+
+    def _leaders(self, trade: _Trade) -> tuple[str, ...]:
+        if trade.leaders is None:
+            trade.leaders = self._most_valuable(trade.inventory)
+        return trade.leaders
+
+    def _most_valuable(self, inventory: Mapping[str, int]) -> tuple[str, ...]:
+        found = []
+        for name, count in inventory.items():
+            if not count or not self._settings.protect_top:
+                continue
+            try:
+                item = self._prices.find(name, PRICE_AGE)
+            except ItemNotFoundError:
+                continue
+            if is_vehicle(item) and item.value:
+                found.append((-item.value, name))
+        return tuple(name for _, name in sorted(found)[: self._settings.protect_top])
 
     def _least_percent(self, trade: _Trade) -> float:
         rules = trade.rules
@@ -553,7 +695,7 @@ class TradeBot:
     ) -> tuple[str, str] | None:
         rules = self._rules(inventory)
         wishes = {fold(name): wish for name, wish in rules.wishes.items()}
-        kept = {fold(name) for name in rules.keep}
+        kept = {fold(self._name(name)) for name in rules.keep}
         wished: list[tuple[float, float, float, str, str]] = []
         others: list[tuple[float, float, float, str, str]] = []
         for player, items in players.items():
@@ -580,8 +722,8 @@ class TradeBot:
                     wished.append(entry)
                 elif not (is_junk(item, rules) or is_random_skin(item, rules)):
                     others.append((-item.demand, -item.value, last, player, item.name))
-        least = max(rules.min_profit_percent, self._settings.just_profit_percent)
-        profit = replace(rules, min_profit_percent=least)
+        leaders = self._most_valuable(inventory) if others else ()
+        profit = self._for_profit(rules, leaders)
         for found, judged, most in (
             (wished, rules, len(wished)),
             (others, profit, _PROFIT_CANDIDATES),
@@ -634,10 +776,19 @@ class TradeBot:
         if trade.advise:
             return self._advise(trade, window, now)
         if trade.approved == trade.revision:
-            if now - trade.since > settings.ready_timeout:
+            waited = now - trade.since
+            if waited > _PATIENCE and (better := self._add_for_extras(trade, window)):
+                return better
+            if settings.collect_vehicles and not settings.test_mode:
+                if waited <= _READY_PRICE_AGE or trade.reviewed == trade.revision:
+                    return self._step(Command.WAIT, Reason.USER_READY)
+                trade.approved = None
+            elif waited > settings.ready_timeout:
                 return self._decline(trade, Reason.TIMEOUT)
-            reason = Reason.TEST_MODE if settings.test_mode else Reason.AWAITING_PARTNER
-            return self._step(Command.WAIT, reason)
+            else:
+                test = settings.test_mode
+                reason = Reason.TEST_MODE if test else Reason.AWAITING_PARTNER
+                return self._step(Command.WAIT, reason)
         if trade.asked == trade.revision:
             if now - trade.since > _REVIEW_TIMEOUT:
                 return self._decline(trade, Reason.REVIEW_TIMEOUT)
@@ -649,6 +800,8 @@ class TradeBot:
             return self._step(Command.WAIT, Reason.SETTLING)
 
         theirs = bool(window.receive or window.receive_medals)
+        if trade.extras and not _covers(self._extras(trade, window), trade.extras):
+            return self._restore(trade)
         if trade.offer is not None:
             if not self._matches(trade, window):
                 if expired:
@@ -663,6 +816,11 @@ class TradeBot:
         unanswered = trade.unanswered == trade.revision
         if basis and not unanswered and (basis != trade.basis or trade.offer is None):
             return self._build(trade, basis)
+        quiet = now - trade.changed_at > _PATIENCE
+        if theirs and not basis and quiet:
+            other = self._add_for_extras(trade, window)
+            if other is not None:
+                return other
         if unanswered or trade.offer is None or not theirs or not basis:
             if expired:
                 return self._decline(trade, Reason.TIMEOUT)
@@ -673,11 +831,13 @@ class TradeBot:
         theirs = window.receive or window.receive_medals
         if trade.incoming and theirs and self._gift(trade, window):
             return "gift", ()
-        if paid := self._pays(trade.rules, window.receive):
+        if paid := self._pays(trade, window.receive):
             return _basis_of("items", paid)
+        if trade.basis and trade.basis[0] == "extras":
+            return trade.basis
         if trade.incoming:
             sells = trade.rules.sell or self._settings.just_profit
-            if sells and not window.receive and window.receive_medals:
+            if sells and window.receive_medals:
                 return "sell", (("medals", window.receive_medals),)
             return None
         if trade.offer is None and trade.targets:
@@ -685,11 +845,16 @@ class TradeBot:
         return None
 
     def _gift(self, trade: _Trade, window: TradeWindow) -> Decision | None:
-        return self._judge().gift(
-            trade.inventory,
-            window.receive,
-            receive_medals=window.receive_medals,
-            rules=trade.rules,
+        judge = self._judge()
+        medals = window.receive_medals
+        gift = judge.gift(
+            trade.inventory, window.receive, receive_medals=medals, rules=trade.rules
+        )
+        if gift is None or gift.action is not Action.OFFER:
+            return gift
+        rules = _protecting(trade.rules, self._leaders(trade))
+        return judge.gift(
+            trade.inventory, window.receive, receive_medals=medals, rules=rules
         )
 
     def _evaluate(self, trade: _Trade, window: TradeWindow) -> Decision:
@@ -698,7 +863,7 @@ class TradeBot:
             window.receive,
             give_medals=window.give_medals,
             receive_medals=window.receive_medals,
-            rules=self._rules_for(trade, self._pays(trade.rules, window.receive)),
+            rules=self._rules_for(trade, self._pays(trade, window.receive)),
             inventory=trade.inventory,
             loss_budget=self._budget(),
         )
@@ -716,7 +881,7 @@ class TradeBot:
         if trade.requested is None or not trade.targets:
             return False
         wishes = {fold(name) for name in trade.rules.wishlist}
-        paid = {n: c for n, (_, c) in self._pays(trade.rules, window.receive).items()}
+        paid = {n: c for n, (_, c) in self._pays(trade, window.receive).items()}
         asked = {name: count for name, (_, count) in trade.targets.items()}
         if any(paid.get(name, 0) < count for name, count in asked.items()):
             return False
@@ -727,7 +892,7 @@ class TradeBot:
             return False
         return any(
             count > trade.targets[key][1]
-            for key, (_, count) in self._pays(trade.rules, window.receive).items()
+            for key, (_, count) in self._pays(trade, window.receive).items()
             if key in trade.targets
         )
 
@@ -737,6 +902,7 @@ class TradeBot:
         if not window.receive and not window.receive_medals:
             return self._step(Command.WAIT, Reason.WAITING_FOR_ITEM)
         if trade.advised != trade.revision:
+            trade.offers = []
             self._judge_incoming(trade, window)
             trade.advised = trade.revision
             self._record(trade, "advice")
@@ -757,7 +923,7 @@ class TradeBot:
                 window.receive,
                 receive_medals=window.receive_medals,
                 rules=trade.rules,
-                tried=[option.give for option in options],
+                tried=[*trade.offers, *(option.give for option in options)],
                 medals=trade.medals,
                 least_percent=self._least_percent(trade),
                 loss_budget=self._budget(),
@@ -777,7 +943,9 @@ class TradeBot:
                 inventory=trade.inventory,
                 loss_budget=self._budget(),
             )
-        trade.options = tuple(options)
+        if options or not trade.offers:
+            trade.options = tuple(options)
+        trade.offers += [dict(option.give) for option in options]
         trade.decision = verdict or (None if options else refusal)
         trade.advice = refusal.reason if refusal and not options else Reason.OK
 
@@ -787,19 +955,164 @@ class TradeBot:
         self._record(trade, "verdict")
         if decision.action is Action.ACCEPT:
             trade.approved, trade.since = trade.revision, now
-            if self._settings.test_mode:
-                return self._step(Command.WAIT, Reason.TEST_MODE)
-            return self._step(Command.READY, Reason.OK)
+            return self._approve()
         if decision.action is Action.REVIEW:
             trade.asked, trade.since = trade.revision, now
             return self._step(Command.ASK_USER, decision.reason)
         priced = decision.reason in _PRICE_REASONS
+        if priced and trade.extras:
+            return self._restore(trade)
         if priced and (basis := self._basis(trade, window)):
             return self._build(trade, basis)
         return self._decline(trade, decision.reason)
 
+    def _approve(self) -> Step:
+        if self._settings.test_mode:
+            return self._step(Command.WAIT, Reason.TEST_MODE)
+        if self._settings.collect_vehicles:
+            return self._step(Command.WAIT, Reason.USER_READY)
+        return self._step(Command.READY, Reason.OK)
+
+    def _replace(self, trade: _Trade, now: float) -> Step:
+        window = trade.window or TradeWindow()
+        if trade.advise:
+            shown = len(trade.offers)
+            if trade.advised != trade.revision:
+                return self._advise(trade, window, now)
+            if not self._gift(trade, window):
+                self._judge_incoming(trade, window)
+            if len(trade.offers) == shown:
+                return self._step(Command.WAIT, Reason.NO_MORE_OFFERS)
+            return self._step(Command.ADVISE, Reason.OK)
+        if trade.offer is None or trade.basis is None:
+            return self._step(Command.WAIT, Reason.WAITING_FOR_ITEM)
+        if trade.extras:
+            step = self._add_for_extras(trade, window, again=True)
+            return step or self._step(Command.WAIT, Reason.NO_MORE_OFFERS)
+        basis = self._basis(trade, window) or trade.basis
+        tried = trade.offers if basis == trade.basis else []
+        paid = trade.targets
+        if basis[0] == "items":
+            paid = self._pays(trade, window.receive) or paid
+        decision = _varied(lambda shown: self._plan(trade, basis, shown)[0], tried)
+        if basis[0] == "gift" or decision.action is not Action.OFFER:
+            return self._step(Command.WAIT, Reason.NO_MORE_OFFERS)
+        return self._put(trade, basis, tried, decision, paid)
+
+    def _extras(self, trade: _Trade, window: TradeWindow) -> _Wanted:
+        asked = trade.base.targets if trade.base else trade.targets
+        wishes = {fold(name) for name in trade.rules.wishlist}
+        if not self._settings.pay_for_extras or self._settings.collect_vehicles:
+            return {}
+        if trade.requested is None and not asked.keys() & wishes:
+            return {}
+        extras = {}
+        for name, count in window.receive.items():
+            key = fold(name)
+            if key in wishes or key in asked:
+                continue
+            try:
+                item = self._prices.find(name, PRICE_AGE)
+            except ItemNotFoundError:
+                continue
+            if item.value is not None and not self._is_filler(name, trade.rules):
+                extras[key] = (name, count)
+        return extras
+
+    def _add_for_extras(
+        self, trade: _Trade, window: TradeWindow, again: bool = False
+    ) -> Step | None:
+        if trade.offer is None or trade.offers_made >= _MAX_OFFERS:
+            return None
+        try:
+            extras = self._extras(trade, window)
+            if not extras or (extras == trade.extras_tried and not again):
+                return None
+            trade.extras_tried = extras
+            return self._offer_for_extras(trade, window, extras, again)
+        except WttdError:
+            return None
+
+    def _offer_for_extras(
+        self, trade: _Trade, window: TradeWindow, extras: _Wanted, again: bool
+    ) -> Step | None:
+        base = trade.base or _Base(
+            trade.offer or {},
+            trade.offer_medals,
+            trade.offer_value,
+            trade.basis,
+            trade.targets,
+        )
+        received = {fold(name) for name in window.receive}
+        complete = bool(base.targets) and base.targets.keys() <= received
+        kept = base.offer if complete else {}
+        room = trade.rules.max_offer_items - sum(kept.values())
+        if room < 1:
+            return None
+        rules = replace(
+            self._for_profit(trade.rules, self._leaders(trade)),
+            max_offer_items=room,
+            medal_percent=0,
+            allow_loss=False,
+            allow_review=False,
+            use_demand=True,
+            accept_unrated=False,
+            max_price_swing_percent=min(
+                trade.rules.max_price_swing_percent or _EXTRA_PRICE_SWING,
+                _EXTRA_PRICE_SWING,
+            ),
+        )
+        given = {fold(name): count for name, count in kept.items()}
+        left = {
+            name: count - given.get(fold(name), 0)
+            for name, count in trade.inventory.items()
+        }
+        tried = trade.extra_offers if again else []
+        plan = _varied(
+            lambda shown: self._judge().suggest(
+                left, dict(extras.values()), rules=rules, tried=shown
+            ),
+            tried,
+        )
+        if plan.action is not Action.OFFER:
+            return None
+        offer = {name: kept.get(name, 0) for name in kept}
+        for name, count in plan.give.items():
+            offer[name] = offer.get(name, 0) + count
+        medals = base.medals if complete else 0
+        if len(offer) > TRADE_SLOTS:
+            return None
+        whole = replace(window, give=offer, give_medals=medals)
+        decision = self._evaluate(trade, whole)
+        if decision.action is not Action.ACCEPT:
+            return None
+        trade.offers_made += 1
+        basis = base.basis if complete else _basis_of("extras", extras)
+        targets = base.targets if complete else extras
+        planned = replace(decision, action=Action.OFFER, give=offer, give_medals=medals)
+        step = self._put(trade, basis, trade.offers, planned, targets)
+        trade.base, trade.extras, trade.extras_tried = base, extras, extras
+        trade.extra_offers = [*tried, dict(plan.give)]
+        return step
+
+    def _restore(self, trade: _Trade) -> Step:
+        base = trade.base
+        assert base is not None
+        if trade.offers_made >= _MAX_OFFERS:
+            return self._decline(trade, Reason.TOO_MANY_CHANGES)
+        trade.offers_made += 1
+        decision = Decision(
+            action=Action.OFFER,
+            reason=Reason.OK,
+            give=base.offer,
+            give_medals=base.medals,
+        )
+        step = self._put(trade, base.basis, trade.offers, decision, base.targets)
+        trade.offer_value = base.value
+        return step
+
     def _for_sale(self, trade: _Trade) -> dict[str, int]:
-        if sell := {fold(name) for name in trade.rules.sell}:
+        if sell := {fold(self._name(name)) for name in trade.rules.sell}:
             return {n: c for n, c in trade.inventory.items() if fold(n) in sell}
         return {name: count - 1 for name, count in trade.inventory.items() if count > 1}
 
@@ -807,8 +1120,30 @@ class TradeBot:
         if trade.offers_made >= _MAX_OFFERS:
             return self._decline(trade, Reason.TOO_MANY_CHANGES)
         window = trade.window or TradeWindow()
-        kind = basis[0]
         tried = trade.offers if basis == trade.basis else []
+        decision, paid = self._plan(trade, basis, tried)
+        if decision.action is Action.DECLINE and self._may_complete(
+            trade, window, basis[0], paid, decision.reason
+        ):
+            trade.unanswered = trade.revision
+            return self._step(Command.WAIT, Reason.WAITING_FOR_ITEM)
+        if decision.action is Action.OFFER:
+            trade.offers_made += 1
+            return self._put(trade, basis, tried, decision, paid)
+        trade.targets = paid
+        trade.decision = decision
+        if decision.action is not Action.REVIEW:
+            return self._decline(trade, decision.reason)
+        trade.basis, trade.offer, trade.offers = basis, None, tried
+        trade.asked, trade.since = trade.revision, self._clock()
+        self._record(trade, "verdict")
+        return self._step(Command.ASK_USER, decision.reason)
+
+    def _plan(
+        self, trade: _Trade, basis: _Basis, tried: list[dict[str, int]]
+    ) -> tuple[Decision, _Wanted]:
+        window = trade.window or TradeWindow()
+        kind = basis[0]
         paid: _Wanted = {}
         if kind == "gift":
             gift = self._gift(trade, window)
@@ -816,7 +1151,7 @@ class TradeBot:
         else:
             inventory = self._for_sale(trade)
             if kind == "items":
-                paid = self._pays(trade.rules, window.receive) or trade.targets
+                paid = self._pays(trade, window.receive) or trade.targets
                 inventory = trade.inventory
             decision = self._judge().suggest(
                 inventory,
@@ -829,29 +1164,27 @@ class TradeBot:
                 refused_value=self._refused_value(trade, paid),
                 loss_budget=self._budget(),
             )
-        if decision.action is Action.DECLINE and self._may_complete(
-            trade, window, kind, paid, decision.reason
-        ):
-            trade.unanswered = trade.revision
-            return self._step(Command.WAIT, Reason.WAITING_FOR_ITEM)
+        return decision, paid
+
+    def _put(
+        self,
+        trade: _Trade,
+        basis: _Basis | None,
+        tried: list[dict[str, int]],
+        decision: Decision,
+        paid: _Wanted,
+    ) -> Step:
+        trade.approved = trade.asked = trade.base = None
+        trade.extras, trade.extras_tried, trade.extra_offers = {}, {}, []
         trade.targets = paid
         trade.decision = decision
-        now = self._clock()
-        if decision.action is Action.REVIEW:
-            trade.basis, trade.offer, trade.offers = basis, None, tried
-            trade.asked, trade.since = trade.revision, now
-            self._record(trade, "verdict")
-            return self._step(Command.ASK_USER, decision.reason)
-        if decision.action is not Action.OFFER:
-            return self._decline(trade, decision.reason)
         trade.basis = basis
         trade.offer = dict(decision.give)
         trade.offer_medals = decision.give_medals
         trade.offer_value = decision.trade.given if decision.trade else 0.0
         trade.offers = [*tried, trade.offer]
-        trade.offers_made += 1
         trade.placed = False
-        trade.since = now
+        trade.since = self._clock()
         self._record(trade, "offer")
         return self._step(Command.PLACE, Reason.OFFER)
 
@@ -946,7 +1279,7 @@ class TradeBot:
             {
                 "time": _now(),
                 "event": event,
-                "trade": trade.id,
+                "trade_id": trade.id,
                 "player": trade.player,
                 "attempt": len(trade.offers),
                 "revision": trade.revision,
@@ -957,11 +1290,39 @@ class TradeBot:
                 "receive": dict(window.receive) if window else {},
                 "given": numbers.given if numbers else None,
                 "received": numbers.received if numbers else None,
-                "verdict": decision.action if decision else None,
+                "action": decision.action if decision else None,
                 "reason": reason or (decision.reason if decision else None),
                 "result": result,
             }
         )
+
+
+def _protecting(rules: TradeRules, leaders: tuple[str, ...]) -> TradeRules:
+    reserve = dict(rules.reserve)
+    for name in leaders:
+        reserve[name] = max(reserve.get(name, 0), 1)
+    return replace(rules, reserve=reserve)
+
+
+def _varied(
+    suggest: Callable[[list[dict[str, int]]], Decision], tried: list[dict[str, int]]
+) -> Decision:
+    first = suggest(tried)
+    last = tried[-1] if tried else {}
+    similar: list[dict[str, int]] = []
+    plan = first
+    while plan.action is Action.OFFER and len(similar) < _SIMILAR:
+        if plan.give.keys() != last.keys():
+            return plan
+        similar.append(dict(plan.give))
+        plan = suggest([*tried, *similar])
+    return first
+
+
+def _covers(present: _Wanted, paid: _Wanted) -> bool:
+    return all(
+        present.get(key, ("", 0))[1] >= count for key, (_, count) in paid.items()
+    )
 
 
 def _basis_of(kind: str, paid: _Wanted) -> _Basis:

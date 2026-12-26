@@ -54,8 +54,29 @@ These are the ones worth knowing.
 | `sell` | `[]` | What to sell when they offer only medals |
 | `accept_gifts` | `True` | Take offers worth far more than all you have. `False` declines them at once |
 | `just_profit` | `False` | Also trade items you did not wish for, for profit |
+| `collect_vehicles` | `False` | When they asked you, also offer for [vehicles you do not own yet](#new-vehicles). You press ready yourself |
+| `protect_top` | `3` | Your most valuable vehicles, this many, are given only for wished items. `0` protects none |
 | `auto_incoming` | `True` | Trade by itself when they asked you. `False` only gives advice |
 | `test_mode` | `False` | Do everything but press ready |
+
+### New vehicles
+
+`collect_vehicles` is for growing a collection. When somebody asks you for a trade and puts
+in a vehicle you do not own, the bot fills your side with an offer. It never presses ready
+in any trade while this is on: look at the offer, ask for
+[another one](bot/another_offer.md) if you like, and press ready yourself.
+
+It differs from `just_profit`, which pays for any item, asks for 10% profit and presses
+ready by itself.
+
+### Leaving the bot alone
+
+The defaults are made for hours without you. No trade is at a loss, your three best vehicles
+go only for something from the wishlist, and prices are checked again right before ready.
+Add what you never want to lose to `keep`: it is not given for anything.
+
+With three vehicles or fewer and `just_profit`, lower `protect_top`, or there is nothing to
+trade with.
 
 ## Fine-tuning
 
@@ -79,6 +100,7 @@ Change these only if you miss something.
 | `min_offer_percent` | `70` | Make no offer below this percent of the most you would pay |
 | `raise_percent` | `3` | How much more to give the same player after a refusal |
 | `pay_for_extra_copies` | `False` | Pay for every copy they put in, beyond the number you want |
+| `pay_for_extras` | `True` | If they put in something valuable you did not ask for and do not accept, make a fair offer for it too |
 | `just_profit_percent` | `10` | Profit needed for items you did not wish for |
 
 ### Junk and random skins
@@ -179,6 +201,6 @@ accept
 ```
 
 `BotSettings` holds them as `settings.rules`. These settings belong to the bot itself and
-are not part of `TradeRules`: `auto_incoming`, `pay_for_extra_copies`, `just_profit`,
-`just_profit_percent`, `player_cooldown`, `max_refusals`, `max_session_loss`, `test_mode`
-and the three times.
+are not part of `TradeRules`: `auto_incoming`, `collect_vehicles`, `pay_for_extra_copies`,
+`pay_for_extras`, `protect_top`, `just_profit`, `just_profit_percent`, `player_cooldown`,
+`max_refusals`, `max_session_loss`, `test_mode` and the three times.

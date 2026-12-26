@@ -64,6 +64,7 @@ still wanted: {}
 | [`choose`](choose.md) | You are free and want to trade |
 | [`open`](open.md) | A trade window opened |
 | [`update`](update.md) | The window changed, and about twice a second |
+| [`another_offer`](another_offer.md) | The user or the other player wants a different offer |
 | [`confirm`](confirm.md) | Right before pressing ready |
 | [`review`](review.md) | The user answered a question of the bot |
 | [`finish`](finish.md) | The trade went through |
@@ -82,7 +83,7 @@ still wanted: {}
 |---|---|
 | `request` | Send a trade request to `step.player` |
 | `place` | Make your side exactly `step.give` and `step.give_medals` |
-| `wait` | Nothing. Report the window again shortly |
+| `wait` | Nothing. Report the window again shortly. With the reason `user_ready` the trade is good and the user may press ready |
 | `ready` | Call [`confirm`](confirm.md), and press ready only if it returns `True` |
 | `ask_user` | Ask the user and pass the answer to [`review`](review.md) |
 | `advise` | Show `step.options`. The user makes every move |

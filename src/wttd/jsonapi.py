@@ -3,10 +3,17 @@ from collections.abc import Callable
 from typing import Any
 
 from .client import WttdClient
-from .exceptions import WttdError
+from .exceptions import (
+    AmbiguousItemError,
+    ItemNotFoundError,
+    RateLimitError,
+    UnpricedItemError,
+    WttdError,
+)
 from .trading import Judge, PriceBook, TradeBot
 from .trading.price_book import PRICE_AGE
-from .types import BotSettings, Decision, Step, TradeWindow
+from .types import BotSettings, Decision, TradeWindow
+from .utils import to_dict
 
 _WINDOW = {"give", "receive", "give_medals", "receive_medals"}
 _FIELDS: dict[str, tuple[set[str], set[str]]] = {
@@ -22,16 +29,44 @@ _FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "load": ({"names"}, {"max_age"}),
     "choose": ({"players", "inventory"}, {"medals"}),
     "open": ({"player", "inventory"}, {"target", "medals"}),
-    "update": ({"give", "receive"}, {"give_medals", "receive_medals", "trade"}),
-    "review": ({"trade", "revision", "accept"}, set()),
-    "confirm": ({"trade", "revision", "give", "receive"}, _WINDOW),
-    "finish": ({"inventory"}, {"trade"}),
-    "close": (set(), {"trade"}),
+    "update": ({"give", "receive"}, {"give_medals", "receive_medals", "trade_id"}),
+    "another_offer": (set(), {"trade_id"}),
+    "review": ({"trade_id", "revision", "accept"}, set()),
+    "confirm": ({"trade_id", "revision", "give", "receive"}, _WINDOW),
+    "finish": ({"inventory"}, {"trade_id"}),
+    "close": (set(), {"trade_id"}),
 }
 _MAX_SIDE_NAMES = 50
 _MAX_INVENTORY_NAMES = 500
 _MAX_PLAYERS = 100
 _MAX_NAME_LENGTH = 100
+_ERROR_CODES: tuple[tuple[type[Exception], str], ...] = (
+    (AmbiguousItemError, "ambiguous_item"),
+    (ItemNotFoundError, "item_not_found"),
+    (UnpricedItemError, "unpriced_item"),
+    (RateLimitError, "rate_limited"),
+    (WttdError, "website_error"),
+)
+
+
+class OutdatedTradeError(ValueError):
+    """The request is about a trade that is no longer open."""
+
+
+def error_dict(error: Exception) -> dict[str, Any]:
+    """Describe an error with a code for programs and a message for people."""
+    code = "invalid_request"
+    if isinstance(error, OutdatedTradeError):
+        code = "outdated_trade"
+    for kind, name in _ERROR_CODES:
+        if isinstance(error, kind):
+            code = name
+            break
+    return {
+        "code": code,
+        "message": str(error),
+        "suggestions": getattr(error, "suggestions", []),
+    }
 
 
 class JsonApi:
@@ -55,7 +90,7 @@ class JsonApi:
         with WttdClient() as wttd:
             api = JsonApi(wttd)
             answer = api.handle({"inventory": {"Money": 4}, "receive": {"Ice Lake": 1}})
-            print(answer["action"], answer["give"])
+            print(answer["ok"], answer["result"]["give"])
     """
 
     def __init__(
@@ -73,8 +108,9 @@ class JsonApi:
         """
         Answer one request.
 
-        It does not raise: a bad request or a website failure gives
-        ``{"action": "error", "command": "wait"}``, which approves nothing.
+        It does not raise. An answer is ``{"ok": true, "result": ...}`` or
+        ``{"ok": false, "error": ...}``, always with the ``op`` and the ``id`` of
+        the request.
 
         :param request: The request, as ``json.loads`` returns it.
         :return: The answer, ready for ``json.dumps``.
@@ -88,30 +124,36 @@ class JsonApi:
             with WttdClient() as wttd:
                 print(JsonApi(wttd).handle({"op": "close"}))
         """
+        table = request if isinstance(request, dict) else {}
+        default = "suggest" if "inventory" in table else "decide"
+        op = table.get("op", default) if table else None
+        answer = {"ok": True, "op": op, "id": table.get("id")}
         try:
-            return self._dispatch(request)
+            return {**answer, "result": self._dispatch(op, request)}
         except (ValueError, OverflowError, WttdError) as error:
-            return {"action": "error", "command": "wait", "error": str(error)}
+            return {**answer, "ok": False, "error": error_dict(error)}
 
-    def _dispatch(self, request: object) -> dict[str, Any]:
-        if not isinstance(request, dict):
-            raise ValueError("the request must be a JSON object")
-        default = "suggest" if "inventory" in request else "decide"
-        op = request.get("op", default)
+    def _dispatch(self, op: object, request: object) -> dict[str, Any]:
+        if not isinstance(request, dict) or not request:
+            raise ValueError("the request must be a JSON object with fields")
+        if isinstance(request.get("id"), dict | list):
+            raise ValueError("id must be a number or a text")
         if not isinstance(op, str) or op not in _FIELDS:
             raise ValueError(f"unknown op: {op!r}")
         required, optional = _FIELDS[op]
-        given = request.keys() - {"op"}
+        given = request.keys() - {"op", "id"}
         if unknown := given - required - optional:
             raise ValueError(f"unknown field: {', '.join(sorted(unknown))}")
         if missing := required - given:
             raise ValueError(f"missing field: {', '.join(sorted(missing))}")
         if op in ("decide", "suggest"):
-            return _decision_dict(self._stateless(op, request))
+            return to_dict(self._stateless(op, request))
         return self._session(op, request)
 
     def _stateless(self, op: str, request: dict[str, Any]) -> Decision:
-        settings = _settings(request.get("settings", {}))
+        settings = self._settings
+        if "settings" in request:
+            settings = _settings(request["settings"])
         judge = Judge(
             lambda name: self._prices.find(name, PRICE_AGE),
             self._prices.history,
@@ -145,7 +187,7 @@ class JsonApi:
         if op == "settings":
             self._settings = _settings(request["settings"])
             bot.configure(self._settings)
-            return {"ok": True}
+            return to_dict(self._settings)
         if op == "load":
             names = request["names"]
             if not isinstance(names, list) or len(names) > _MAX_INVENTORY_NAMES:
@@ -155,8 +197,8 @@ class JsonApi:
             age = _count(request.get("max_age", int(PRICE_AGE)), "max_age")
             wanted = [_text(name, "names") for name in names]
             return {"unknown": self._prices.load(wanted, age)}
-        if "trade" in request and request["trade"] != bot.trade_id:
-            return {"command": "wait", "reason": "outdated", "confirmed": False}
+        if "trade_id" in request and request["trade_id"] != bot.trade_id:
+            raise OutdatedTradeError("this trade is no longer open")
         if op == "choose":
             players = _table(request["players"], "players")
             if len(players) > _MAX_PLAYERS:
@@ -165,11 +207,11 @@ class JsonApi:
                 name: _items(items, "players", _MAX_INVENTORY_NAMES)
                 for name, items in players.items()
             }
-            return _step_dict(
+            return to_dict(
                 bot.choose(owned, _inventory(request), medals=_medals(request))
             )
         if op == "open":
-            return _step_dict(
+            return to_dict(
                 bot.open(
                     _text(request["player"], "player"),
                     _inventory(request),
@@ -180,27 +222,26 @@ class JsonApi:
                 )
             )
         if op == "update":
-            return _step_dict(bot.update(_window(request)))
+            return to_dict(bot.update(_window(request)))
+        if op == "another_offer":
+            return to_dict(bot.another_offer())
         if op == "review":
             accept = request["accept"]
             if not isinstance(accept, bool):
                 raise ValueError("accept must be true or false")
-            return _step_dict(
-                bot.review(_count(request["revision"], "revision"), accept)
-            )
+            return to_dict(bot.review(_count(request["revision"], "revision"), accept))
         if op == "confirm":
             revision = _count(request["revision"], "revision")
             return {"confirmed": bot.confirm(revision, _window(request))}
         if op == "finish":
             wishlist = bot.finish(_inventory(request))
             return {
-                "wishlist": {
-                    name: {"quantity": wish.quantity, "priority": wish.priority}
-                    for name, wish in wishlist.items()
-                }
+                "wishlist": {name: to_dict(wish) for name, wish in wishlist.items()},
+                "session_loss": int(bot.session_loss),
             }
+        closed = bot.trade_id is not None
         bot.close()
-        return {"ok": True}
+        return {"closed": closed}
 
 
 def _settings(value: object) -> BotSettings:
@@ -209,48 +250,6 @@ def _settings(value: object) -> BotSettings:
         if table.get(name) == []:
             table[name] = {}
     return BotSettings.create(**table)
-
-
-def _step_dict(step: Step) -> dict[str, Any]:
-    return {
-        "command": step.command,
-        "reason": step.reason,
-        "trade": step.trade_id,
-        "revision": step.revision,
-        "player": step.player,
-        "targets": list(step.targets),
-        "give": dict(step.give),
-        "give_medals": step.give_medals,
-        "verdict": _decision_dict(step.decision) if step.decision else None,
-        "options": [_decision_dict(option) for option in step.options],
-    }
-
-
-def _decision_dict(decision: Decision) -> dict[str, Any]:
-    trade = decision.trade
-    return {
-        "action": decision.action,
-        "reason": decision.reason,
-        "give": dict(decision.give),
-        "give_medals": decision.give_medals,
-        "items": list(decision.items),
-        "suggestions": list(decision.suggestions),
-        "skipped": list(decision.skipped),
-        "given": trade.given if trade else None,
-        "received": trade.received if trade else None,
-        "profit": trade.profit if trade else None,
-        "profit_percent": trade.profit_percent if trade else None,
-        "required_percent": decision.required_percent,
-        "demand": {
-            "give": _rounded(decision.give_demand),
-            "receive": _rounded(decision.receive_demand),
-        },
-        "verdict": trade.verdict if trade else None,
-    }
-
-
-def _rounded(number: float | None) -> float | None:
-    return None if number is None else round(number, 2)
 
 
 def _table(value: object, field: str) -> dict[str, Any]:

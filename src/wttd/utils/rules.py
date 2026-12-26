@@ -7,6 +7,7 @@ from ..types import Item, PricePoint, TradeRules
 HUGE_WIN_PERCENT = 100.0
 
 _MEDAL_DEMAND = 10.0
+_SECTIONS = ("vehicle", "weapon", "skin")
 _VALUABLE_RARITIES = ("legendary", "mythic")
 _GOOD_SKIN = 150.0
 
@@ -19,6 +20,17 @@ def fold(name: str) -> str:
 def is_skin(item: Item) -> bool:
     """Whether an item is a skin rather than a vehicle or a weapon."""
     return item.type.startswith("skin")
+
+
+def is_vehicle(item: Item) -> bool:
+    """Whether an item is a vehicle."""
+    return _section(item.type) == "vehicle"
+
+
+def is_item_id(name: str) -> bool:
+    """Whether a name has the form of an id, such as ``skins-305``."""
+    section, dash, _ = fold(name).partition("-")
+    return bool(dash) and section.removesuffix("s") in _SECTIONS
 
 
 def _section(name: str) -> str:

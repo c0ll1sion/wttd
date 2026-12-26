@@ -7,7 +7,14 @@ from ..enums import Profile
 from .rules import TradeRules
 
 _TIMES = ("settle_time", "item_timeout", "ready_timeout", "player_cooldown")
-_FLAGS = ("auto_incoming", "pay_for_extra_copies", "just_profit", "test_mode")
+_FLAGS = (
+    "auto_incoming",
+    "collect_vehicles",
+    "pay_for_extra_copies",
+    "pay_for_extras",
+    "just_profit",
+    "test_mode",
+)
 _RULES = {entry.name for entry in fields(TradeRules)}
 _PROFILES: dict[Profile, dict[str, Any]] = {
     Profile.BALANCED: {},
@@ -25,6 +32,7 @@ _PROFILES: dict[Profile, dict[str, Any]] = {
     },
     Profile.FLIPPER: {
         "just_profit": True,
+        "protect_top": 1,
         "min_profit_percent": 5.0,
         "start_profit_percent": 25.0,
     },
@@ -47,8 +55,18 @@ class BotSettings:
     :param rules: What you trade and how you pay.
     :param auto_incoming: Trade by itself when the other player asked you. If
         ``False`` it only advises and you make every move.
+    :param collect_vehicles: When the other player asked you, also offer for
+        vehicles you do not own yet. The bot places every item, but it never
+        presses ready in any trade: that is up to you.
     :param pay_for_extra_copies: Pay for every copy the other side puts in,
         beyond the number you want. Otherwise extras are only a bonus.
+    :param pay_for_extras: When the other side puts in valuable items you did
+        not wish for and does not accept your offer, make a fair one for them
+        too. It needs ``just_profit_percent`` profit.
+    :param protect_top: How many of your most valuable vehicles are given only
+        for wished items, never for anything else. Spare copies are not
+        protected. For a new vehicle under ``collect_vehicles`` they can be
+        offered too, because you press ready yourself.
     :param just_profit: Also trade items you did not wish for, for profit.
     :param just_profit_percent: Profit such a trade needs.
     :param player_cooldown: How long a player is left alone after a request or a
@@ -77,7 +95,10 @@ class BotSettings:
 
     rules: TradeRules = field(default_factory=TradeRules)
     auto_incoming: bool = True
+    collect_vehicles: bool = False
     pay_for_extra_copies: bool = False
+    pay_for_extras: bool = True
+    protect_top: int = 3
     just_profit: bool = False
     just_profit_percent: float = 10.0
     player_cooldown: float = 300.0
@@ -92,6 +113,8 @@ class BotSettings:
         for name in _FLAGS:
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be true or false")
+        if self.collect_vehicles and not self.auto_incoming:
+            raise ValueError("collect_vehicles needs auto_incoming")
         for name in _TIMES:
             if not _is_number(getattr(self, name)):
                 raise ValueError(f"{name} must be a number of seconds")
@@ -99,6 +122,8 @@ class BotSettings:
             raise ValueError("just_profit_percent must be a number, 0 or more")
         if type(self.max_refusals) is not int or self.max_refusals < 1:
             raise ValueError("max_refusals must be a whole number, 1 or more")
+        if type(self.protect_top) is not int or self.protect_top < 0:
+            raise ValueError("protect_top must be a whole number, 0 or more")
         loss = self.max_session_loss
         if loss is not None and not _is_number(loss):
             raise ValueError("max_session_loss must be a number, 0 or more, or omitted")

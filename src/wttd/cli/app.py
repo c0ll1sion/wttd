@@ -5,6 +5,8 @@ from typing import Any
 
 from ..client import WttdClient
 from ..exceptions import WttdError
+from ..jsonapi import error_dict
+from .formatting import print_json
 from .parser import build_parser
 
 
@@ -36,7 +38,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.handler(client, args)
     except KeyboardInterrupt:
         return 130
-    except (WttdError, ValueError) as error:
+    except (WttdError, ValueError, OSError) as error:
+        if args.json:
+            print_json({"ok": False, "error": error_dict(error)})
+            return 1
         print(f"wttd: error: {error}", file=sys.stderr)
         return 1
     return 0

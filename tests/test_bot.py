@@ -153,7 +153,7 @@ class Flow(unittest.TestCase):
         self.assertFalse(
             table.bot.confirm(step.revision, TradeWindow(offer, {"F-35G": 1}))
         )
-        self.assertIn("accept", [record["verdict"] for record in table.records])
+        self.assertIn("accept", [record["action"] for record in table.records])
 
     def test_a_step_turns_into_json(self):
         table = Table()

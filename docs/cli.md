@@ -16,6 +16,15 @@ Installing the package adds the command `wttd`.
 
 Every command also takes `--json`, `--timeout SECONDS` and `--user-agent TEXT`.
 
+With `--json` the answer is one line, `{"ok": true, "result": ...}`, with the fields of the
+[types](types.md). An error is `{"ok": false, "error": ...}` with a
+[code](json.md#errors). `wttd watch` prints one such line per price change.
+
+```console
+$ wttd item "LAV-AD" --json
+{"ok": true, "result": {"id": "vehicles-307", "name": "LAV-AD", "description": "", "type": "vehicles", "rarity": "Legendary", "value": 374, "raw_value": "374", "robux_price": null, "demand": 5.1, "year": null, "limited": false, "animated": false, "bullet_vfx": false}}
+```
+
 Exit codes: `0` success, `1` request or lookup error, `2` wrong usage, `130` stopped with
 Ctrl+C.
 

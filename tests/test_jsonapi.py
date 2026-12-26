@@ -15,22 +15,27 @@ class Api(unittest.TestCase):
 
     def ask(self, **request):
         answer = self.api.handle(json.loads(json.dumps(request)))
-        return json.loads(json.dumps(answer))
+        answer = json.loads(json.dumps(answer))
+        self.assertTrue(answer["ok"], answer)
+        return answer["result"]
 
     def test_session(self):
         settings = {"wishlist": {"F-35G": {"quantity": 1}}, "settle_time": 0}
-        self.assertEqual(self.ask(op="settings", settings=settings), {"ok": True})
+        table = self.ask(op="settings", settings=settings)
+        self.assertEqual(table["wishlist"], {"F-35G": {"quantity": 1, "priority": 0}})
+        self.assertEqual((table["settle_time"], table["protect_top"]), (0, 3))
+        self.assertEqual(self.ask(op="settings", settings=table), table)
         inventory = {"Abrams": 1, "Jet": 1}
         step = self.ask(op="choose", players={"Bob": {"F-35G": 1}}, inventory=inventory)
         self.assertEqual((step["command"], step["player"]), ("request", "Bob"))
         step = self.ask(op="open", player="Bob", target="F-35G", inventory=inventory)
         self.assertEqual(step["command"], "place")
-        trade, offer = step["trade"], step["give"]
+        trade, offer = step["trade_id"], step["give"]
         self.ask(op="update", give=offer, receive=[])
-        step = self.ask(op="update", give=offer, receive={"F-35G": 1}, trade=trade)
+        step = self.ask(op="update", give=offer, receive={"F-35G": 1}, trade_id=trade)
         self.assertEqual(step["command"], "ready")
-        self.assertEqual(step["verdict"]["action"], "accept")
-        confirm = {"op": "confirm", "trade": trade, "revision": step["revision"]}
+        self.assertEqual(step["decision"]["action"], "accept")
+        confirm = {"op": "confirm", "trade_id": trade, "revision": step["revision"]}
         self.assertEqual(
             self.ask(**confirm, give=offer, receive={"F-35G": 1}), {"confirmed": True}
         )
@@ -38,8 +43,8 @@ class Api(unittest.TestCase):
             self.ask(**confirm, give=offer, receive={"Buggy": 1}), {"confirmed": False}
         )
         self.assertEqual(
-            self.ask(op="finish", trade=trade, inventory={"F-35G": 1}),
-            {"wishlist": {}},
+            self.ask(op="finish", trade_id=trade, inventory={"F-35G": 1}),
+            {"wishlist": {}, "session_loss": 0},
         )
 
     def test_a_trade_you_were_asked_into(self):
@@ -58,8 +63,8 @@ class Api(unittest.TestCase):
 
     def test_answers_about_another_trade_are_ignored(self):
         self.ask(op="open", player="Bob", inventory={})
-        answer = self.ask(op="close", trade="someone-else")
-        self.assertEqual(answer["reason"], "outdated")
+        answer = self.api.handle({"op": "close", "trade_id": "someone-else"})
+        self.assertEqual(answer["error"]["code"], "outdated_trade")
         self.assertEqual(self.ask(op="update", give={}, receive={})["command"], "wait")
 
     def test_stateless_requests(self):
@@ -78,13 +83,46 @@ class Api(unittest.TestCase):
             {"give": {}, "receive": {}, "settings": {"test_mode": "false"}},
             {"give": {"Jet": 0.5}, "receive": {}},
             {"op": "update", "give": {"Jet": 0}, "receive": {}},
-            {"op": "review", "trade": None, "revision": 1, "accept": "yes"},
+            {"op": "review", "trade_id": None, "revision": 1, "accept": "yes"},
         ):
             with self.subTest(request=request):
                 answer = self.api.handle(request)
-                self.assertEqual(
-                    (answer["action"], answer["command"]), ("error", "wait")
-                )
+                self.assertFalse(answer["ok"])
+                self.assertNotIn("result", answer)
+                self.assertEqual(answer["error"]["code"], "invalid_request")
+
+    def test_every_answer_has_the_same_frame(self):
+        for request, op in (
+            ({"op": "close", "id": 7}, "close"),
+            ({"op": "close", "id": 7, "trade_id": "x"}, "close"),
+            ({"id": 7, "give": {"Jet": 1}, "receive": {"Jet": 1}}, "decide"),
+            ({"op": "nope", "id": 7}, "nope"),
+        ):
+            with self.subTest(request=request):
+                answer = self.api.handle(request)
+                last = "result" if answer["ok"] else "error"
+                self.assertEqual(list(answer), ["ok", "op", "id", last])
+                self.assertEqual((answer["op"], answer["id"]), (op, 7))
+
+    def test_errors_have_codes(self):
+        self.site.down = True
+        answer = self.api.handle({"give": {"Jet": 1}, "receive": {"Jet": 1}})
+        self.assertEqual(answer["error"]["code"], "website_error")
+        self.assertEqual(answer["error"]["suggestions"], [])
+
+    def test_session_settings_apply_to_single_trades(self):
+        self.ask(op="settings", settings={"keep": ["Jet"]})
+        trade = {"give": {"Jet": 1}, "receive": {"F-35G": 1}}
+        self.assertEqual(self.ask(**trade)["action"], "decline")
+        self.assertEqual(self.ask(**trade, settings={})["action"], "accept")
+
+    def test_another_offer(self):
+        self.ask(op="settings", settings={"wishlist": {"F-35G": 1}})
+        mine = {"Abrams": 1, "Jet": 2, "Heli": 2, "Tank": 2}
+        first = self.ask(op="open", player="Bob", target="F-35G", inventory=mine)
+        other = self.ask(op="another_offer", trade_id=first["trade_id"])
+        self.assertEqual(other["command"], "place")
+        self.assertNotEqual(other["give"], first["give"])
 
 
 if __name__ == "__main__":

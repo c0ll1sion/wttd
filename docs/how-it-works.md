@@ -8,12 +8,15 @@ first are nothing to worry about.
 
 **They ask.** The bot waits for their items. For a wished item it makes an offer; for
 medals it offers items from `sell`; with `just_profit` it pays for anything that brings a
-profit. With `auto_incoming` off it only gives advice.
+profit; with `collect_vehicles` it offers for vehicles you do not own and leaves ready to
+you. With `auto_incoming` off it only gives advice.
 
 | What happens | What the bot does |
 |---|---|
-| They add something extra | Takes it as a bonus and adds nothing for it |
-| They put in two and you want one | The same. With `pay_for_extra_copies` it pays for both, or declines if you cannot |
+| They add something extra | Is ready to take it as a bonus. If they do not accept within 20 seconds, adds a fair offer for it |
+| They put in something valuable instead of the wished item | If they do not go on within 20 seconds, makes a fair offer for that |
+| They take the extra back | Goes back to the offer before it |
+| They put in two and you want one | Pays for one. With `pay_for_extra_copies` it pays for both, or declines if you cannot |
 | They take the item out and put it back | Keeps its offer |
 | They put in another wished item | Makes a new offer for what is there |
 | The profit reaches 100% | Takes the window as it is |
@@ -22,6 +25,10 @@ profit. With `auto_incoming` off it only gives advice.
 | They do not press ready | Declines after `ready_timeout` |
 | They leave or let the time run out | Leaves them alone for 5 minutes, then offers a little more |
 | An item has no price | Asks you, unless the trade pays without it |
+
+A fair offer for something you did not wish for leaves you at least `just_profit_percent`
+profit, never includes medals or your best vehicles, and is made only for items with a rated
+demand and a steady price. Junk and random skins get none. `pay_for_extras` turns it off.
 
 ## How a trade is judged
 

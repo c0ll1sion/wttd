@@ -29,7 +29,7 @@ from .types import (
     TradeWindow,
     Wish,
 )
-from .utils import appraise
+from .utils import appraise, to_dict
 
 __all__ = [
     "TRADE_SLOTS",
@@ -67,4 +67,5 @@ __all__ = [
     "WttdError",
     "__version__",
     "appraise",
+    "to_dict",
 ]

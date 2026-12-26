@@ -158,6 +158,8 @@ Of a step:
 | `settling` | The window has just changed |
 | `waiting_for_item` | The item is not in yet |
 | `awaiting_partner` | You are ready, they are not |
+| `user_ready` | The trade is good; pressing ready is up to you |
+| `no_more_offers` | There is no other offer; the last one stays |
 | `awaiting_user` | The user has not answered yet |
 | `test_mode` | It would be accepted, but test mode is on |
 | `nothing_wanted` | Nobody has something you want and can pay for |

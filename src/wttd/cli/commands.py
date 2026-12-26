@@ -2,19 +2,19 @@ import argparse
 import io
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
-from typing import Any
+from typing import Any, TextIO
 
 from ..client import WttdClient
 from ..enums import Currency, TimeRange
 from ..exceptions import AccessDeniedError, WttdError
-from ..jsonapi import JsonApi
+from ..jsonapi import JsonApi, error_dict
 from .formatting import (
     format_update,
     print_items,
     print_json,
-    update_dict,
+    print_result,
 )
 
 
@@ -23,11 +23,11 @@ def search(client: WttdClient, args: argparse.Namespace) -> None:
 
 
 def item(client: WttdClient, args: argparse.Namespace) -> None:
-    fields = asdict(client.find(args.name))
+    found = client.find(args.name)
     if args.json:
-        print_json(fields)
+        print_result(found)
         return
-    for field, value in fields.items():
+    for field, value in asdict(found).items():
         print(f"{field:<12} {'-' if value is None else value}")
 
 
@@ -43,7 +43,7 @@ def worth(client: WttdClient, args: argparse.Namespace) -> None:
 def history(client: WttdClient, args: argparse.Namespace) -> None:
     points = client.price_history(args.name, TimeRange(args.range))
     if args.json:
-        print_json([asdict(point) for point in points])
+        print_result(points)
         return
     if not points:
         print("No price points in this period.")
@@ -57,7 +57,7 @@ def history(client: WttdClient, args: argparse.Namespace) -> None:
 def updates(client: WttdClient, args: argparse.Namespace) -> None:
     recent = client.recent_updates(args.limit)
     if args.json:
-        print_json([update_dict(update) for update in recent])
+        print_result(recent)
         return
     for update in recent:
         print(format_update(update))
@@ -67,11 +67,14 @@ def watch(client: WttdClient, args: argparse.Namespace) -> None:
     def report(error: WttdError) -> None:
         if isinstance(error, AccessDeniedError):
             raise error
-        print(f"wttd: {error}; still watching", file=sys.stderr, flush=True)
+        if args.json:
+            print_json({"ok": False, "error": error_dict(error)})
+        else:
+            print(f"wttd: {error}; still watching", file=sys.stderr, flush=True)
 
     for update in client.watch_updates(interval=args.interval, on_error=report):
         if args.json:
-            print_json(update_dict(update))
+            print_result(update)
         else:
             print(format_update(update), flush=True)
 
@@ -85,13 +88,7 @@ def trade(client: WttdClient, args: argparse.Namespace) -> None:
     )
     percent = result.profit_percent
     if args.json:
-        print_json(
-            {
-                **asdict(result),
-                "profit_percent": percent,
-                "verdict": result.verdict,
-            }
-        )
+        print_result(result)
         return
     share = "" if percent is None else f" ({percent:+.1f}%)"
     print(f"give     {result.given}")
@@ -104,23 +101,30 @@ def auto(client: WttdClient, args: argparse.Namespace) -> None:
     if isinstance(sys.stdin, io.TextIOWrapper):
         sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")
 
-    def log(record: dict[str, Any]) -> None:
-        line = json.dumps(record)
-        if args.log:
-            with open(args.log, "a", encoding="utf-8") as file:
-                print(line, file=file)
-        else:
-            print(line, file=sys.stderr, flush=True)
+    if args.log:
+        with open(args.log, "a", encoding="utf-8") as file:
+            _answer(JsonApi(client, args.prices, log=_log_to(file)))
+    else:
+        _answer(JsonApi(client, args.prices, log=_log_to(sys.stderr)))
 
-    api = JsonApi(client, args.prices, log=log)
+
+def _log_to(file: TextIO) -> Callable[[dict[str, Any]], None]:
+    return lambda record: print(json.dumps(record), file=file, flush=True)
+
+
+def _answer(api: JsonApi) -> None:
     for line in sys.stdin:
         if not line.strip():
             continue
         try:
             request = json.loads(line)
         except (ValueError, RecursionError):
-            error = "the line is not JSON"
-            print_json({"action": "error", "command": "wait", "error": error})
+            error = {
+                "code": "invalid_json",
+                "message": "the line is not JSON",
+                "suggestions": [],
+            }
+            print_json({"ok": False, "op": None, "id": None, "error": error})
             continue
         print_json(api.handle(request))
 

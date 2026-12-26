@@ -235,7 +235,10 @@ class Session(unittest.TestCase):
         for percent, action in ((10, Command.REQUEST), (120, Command.IDLE)):
             with self.subTest(percent=percent):
                 table = Table(
-                    wishlist={}, just_profit=True, just_profit_percent=percent
+                    wishlist={},
+                    just_profit=True,
+                    just_profit_percent=percent,
+                    protect_top=0,
                 )
                 step = table.bot.choose({"Bob": {"Jet": 1}}, {"Tank": 1, "Truck": 1})
                 self.assertIs(step.command, action, step.reason)
@@ -306,11 +309,12 @@ class Building(unittest.TestCase):
                 {"give": {"Tank": 1}, "receive": {"Truck": 2}, "settings": settings}
             )
 
-        self.assertEqual(judge({})["action"], "accept")
-        self.assertEqual(judge({"profile": "careful"})["action"], "decline")
+        self.assertEqual(judge({})["result"]["action"], "accept")
+        careful = judge({"profile": "careful"})
+        self.assertEqual(careful["result"]["action"], "decline")
         for wrong in ({"profile": "x"}, {"profile": []}, {"cls": 1}, {"rules": {}}):
             with self.subTest(wrong=wrong):
-                self.assertEqual(judge(wrong)["action"], "error")
+                self.assertFalse(judge(wrong)["ok"])
 
 
 if __name__ == "__main__":

@@ -1,18 +1,24 @@
 import json
-from dataclasses import asdict
-from datetime import datetime
 from typing import Any
 
 from ..types import Item, PriceUpdate
+from ..utils import to_dict
 
 
 def print_json(data: Any) -> None:
-    print(json.dumps(data, default=datetime.isoformat), flush=True)
+    print(json.dumps(data), flush=True)
+
+
+def print_result(result: Any) -> None:
+    """Print a model or a list of models as the answer of a command."""
+    many = isinstance(result, list)
+    data = [to_dict(entry) for entry in result] if many else to_dict(result)
+    print_json({"ok": True, "result": data})
 
 
 def print_items(items: list[Item], as_json: bool) -> None:
     if as_json:
-        print_json([asdict(item) for item in items])
+        print_result(items)
         return
     if not items:
         print("No items found.")
@@ -25,17 +31,6 @@ def print_items(items: list[Item], as_json: bool) -> None:
             f"{item.name:<{width}}  {item.raw_value:>10}  {robux:>7}  "
             f"{item.rarity:<10}  {item.demand:g}"
         )
-
-
-def update_dict(update: PriceUpdate) -> dict[str, Any]:
-    return {
-        "item_id": update.item_id,
-        "name": update.name,
-        "previous": update.previous.price,
-        "current": update.current.price,
-        "change_percent": update.change_percent,
-        "at": update.current.at,
-    }
 
 
 def format_update(update: PriceUpdate) -> str:

@@ -5,9 +5,11 @@ from .rules import (
     demand_adjustment,
     fold,
     is_cheap_skin,
+    is_item_id,
     is_junk,
     is_random_skin,
     is_skin,
+    is_vehicle,
     side_demand,
     skin_padding,
     skin_problem,
@@ -16,6 +18,7 @@ from .rules import (
     typical_price,
     unwanted_kind,
 )
+from .serialize import to_dict
 
 __all__ = [
     "HUGE_WIN_PERCENT",
@@ -27,13 +30,16 @@ __all__ = [
     "demand_adjustment",
     "fold",
     "is_cheap_skin",
+    "is_item_id",
     "is_junk",
     "is_random_skin",
     "is_skin",
+    "is_vehicle",
     "side_demand",
     "skin_padding",
     "skin_problem",
     "split_penalty",
+    "to_dict",
     "too_many_skins",
     "typical_price",
     "unwanted_kind",

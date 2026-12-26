@@ -32,7 +32,7 @@ with WttdClient(user_agent="MyBot/1.0") as wttd:
 | [`close`](close.md) | Releases the connections |
 
 [`appraise`](appraise.md) is a function next to the client: it adds up a side from items
-you already have.
+you already have. [`to_dict`](to_dict.md) turns any answer into plain data for JSON.
 
 ## Options
 
