@@ -4,7 +4,7 @@ import unittest
 
 from wttd import Action, Reason, TradeRules
 
-from .fakes import Site, item
+from .fakes import PLAIN, Site, item
 
 ACCEPT, DECLINE, REVIEW = Action.ACCEPT, Action.DECLINE, Action.REVIEW
 
@@ -14,7 +14,8 @@ class Rules(unittest.TestCase):
         self.client = Site().client()
 
     def check(self, give, receive, action, reason, **rules):
-        decision = self.client.decide_trade(give, receive, rules=TradeRules(**rules))
+        rules = TradeRules(**{**PLAIN, **rules})
+        decision = self.client.decide_trade(give, receive, rules=rules)
         self.assertEqual(
             (decision.action, decision.reason),
             (action, reason),
@@ -62,7 +63,10 @@ class Rules(unittest.TestCase):
         )
         self.assertEqual((decision.action, decision.reason), (ACCEPT, Reason.OK))
         decision = self.client.decide_trade(
-            {"Jet": 1}, {"Paint Skin": 20}, receive_medals=100
+            {"Jet": 1},
+            {"Paint Skin": 20},
+            receive_medals=100,
+            rules=TradeRules(**PLAIN),
         )
         self.assertEqual(decision.reason, Reason.SKINS_ONLY)
 

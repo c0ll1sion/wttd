@@ -1,7 +1,8 @@
 # JSON interface
 
 The whole library for scripts in any language. Start `wttd auto` once and keep it running:
-it remembers the trade, the refusals and the prices. Write one JSON object per line to its
+it remembers the trade, the refusals and the prices. To keep them after a restart, add
+`--prices prices.json --memory memory.json`. Write one JSON object per line to its
 standard input and read one line back.
 
 In Python the same is `JsonApi`:
@@ -39,7 +40,7 @@ where there is nothing. Numbers have at most two decimals.
 
 | `op` | `result` |
 |---|---|
-| `choose`, `open`, `update`, `another_offer`, `review` | A [`Step`](types.md#step). Do what `command` says |
+| `choose`, `open`, `update`, `offers`, `another_offer`, `review` | A [`Step`](types.md#step). Do what `command` says |
 | `decide`, `suggest` | A [`Decision`](types.md#decision). `action` is the verdict |
 | `confirm`, `finish`, `load`, `close`, `settings` | Described below |
 
@@ -51,6 +52,7 @@ where there is nothing. Numbers have at most two decimals.
 | [`load`](#load) | Fetches prices ahead of time |
 | [`choose`](#choose) | Picks whom to ask |
 | [`open`](#open) | Starts a trade |
+| [`offers`](#offers) | Lists other offers to pick from |
 | [`another_offer`](#another_offer) | Replaces your offer with a different one |
 | [`update`](#update) | Reports the window, gets the next step |
 | [`confirm`](#confirm) | Checks once more before ready |
@@ -85,7 +87,7 @@ A wish with a priority is written as `{"TO-55": {"quantity": 1, "priority": 5}}`
 
 | Field | Required | Description |
 |---|---|---|
-| `names` | Yes | Item names, at most 500 |
+| `names` | No | Item names, at most 500. Without them, the next part of the whole price list |
 | `max_age` | No | Seconds after which a price is fetched again. Default 3600 |
 
 ```json
@@ -93,8 +95,12 @@ A wish with a priority is written as `{"TO-55": {"quantity": 1, "priority": 5}}`
 ```
 
 ```json
-{"ok": true, "op": "load", "id": null, "result": {"unknown": ["F-35Z"]}}
+{"ok": true, "op": "load", "id": null, "result": {"unknown": ["F-35Z"], "done": true}}
 ```
+
+Without `names` an answer takes about two seconds. Repeat the request until `done` is `true`;
+the whole list takes about twenty seconds. This is optional: `choose` and `open` load what
+they need in the same way and answer `loading_prices` meanwhile.
 
 ## choose
 
@@ -118,7 +124,7 @@ A wish with a priority is written as `{"TO-55": {"quantity": 1, "priority": 5}}`
 |---|---|---|
 | `player` | Yes | The other player |
 | `inventory` | Yes | Everything you own |
-| `target` | No | The item you asked for. Leave it out if they asked you |
+| `target` | No | What you asked for, a name or the list `targets` of `choose`. Leave it out if they asked you |
 | `medals` | No | Medals you have |
 
 ```json
@@ -129,10 +135,28 @@ A wish with a priority is written as `{"TO-55": {"quantity": 1, "priority": 5}}`
 {"ok": true, "op": "open", "id": null, "result": {"command": "place", "reason": "offer", "trade_id": "9f1c2a7b", "revision": 0, "player": "Bob", "targets": ["F-35G Lightning II"], "give": {"Ekranoplan": 1, "Leopard 2A-RC": 1}, "give_medals": 0}}
 ```
 
+## offers
+
+| Field | Required | Description |
+|---|---|---|
+| `trade_id` | No | Id of the trade |
+
+```json
+{"op": "offers", "trade_id": "9f1c2a7b"}
+```
+
+```json
+{"ok": true, "op": "offers", "id": null, "result": {"command": "wait", "reason": "ok", "options": [{"action": "offer", "reason": "ok", "items": [], "suggestions": [], "trade": {"given": 3900, "received": 5100, "profit": 1200, "profit_percent": 30.77, "verdict": "Profit"}, "required_percent": 0, "give_demand": 3.7, "receive_demand": 5.4, "give": {"Ekranoplan": 1}, "give_medals": 0, "skipped": []}]}}
+```
+
+Changes nothing. `options` holds up to three decisions, each with `give` and `trade.profit`:
+enough for a button with a menu.
+
 ## another_offer
 
 | Field | Required | Description |
 |---|---|---|
+| `option` | No | Number of the option from `offers`, counting from 0. Without it the bot picks |
 | `trade_id` | No | Id of the trade |
 
 ```json
@@ -162,7 +186,18 @@ last one stays.
 {"ok": true, "op": "update", "id": null, "result": {"command": "ready", "reason": "ok", "trade_id": "9f1c2a7b", "revision": 1, "decision": {"action": "accept", "reason": "ok", "trade": {"given": 3900, "received": 5100, "profit": 1200, "profit_percent": 30.77, "verdict": "Profit"}}}}
 ```
 
-`decision` is the judgement behind the step. For `advise`, `options` holds a list of
+Every answer about an open trade also has `view`, both sides with prices and the profit as the
+window is right now:
+
+```json
+{"op": "update", "give": {"Ekranoplan": 1}, "receive": {"F-35G Lightning II": 1}}
+```
+
+```json
+{"ok": true, "op": "update", "id": null, "result": {"view": {"give": [{"name": "Ekranoplan", "quantity": 1, "value": 3900, "demand": 3.7, "total": 3900}], "receive": [{"name": "F-35G Lightning II", "quantity": 1, "value": 5100, "demand": 5.4, "total": 5100}], "give_medals": 0, "receive_medals": 0, "trade": {"given": 3900, "received": 5100, "profit": 1200, "profit_percent": 30.77, "verdict": "Profit"}}}}
+```
+
+`decision` is the judgement behind the step, `null` until a changed window is judged again. For `advise`, `options` holds a list of
 decisions.
 
 ## confirm
@@ -245,7 +280,7 @@ Nothing was asked here, so the answer changes nothing.
 ```
 
 ```json
-{"ok": true, "op": "decide", "id": null, "result": {"action": "decline", "reason": "low_profit", "trade": {"given": 700, "received": 748, "profit": 48, "profit_percent": 6.86, "verdict": "Profit"}, "required_percent": 10}}
+{"ok": true, "op": "decide", "id": null, "result": {"action": "decline", "reason": "low_profit", "trade": {"given": 700, "received": 748, "profit": 48, "profit_percent": 6.86, "verdict": "Profit"}, "required_percent": 12}}
 ```
 
 ## suggest

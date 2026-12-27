@@ -2,7 +2,7 @@
 
 import unittest
 
-from wttd import BotSettings, Command, Reason, TradeWindow
+from wttd import Command, Reason, TradeWindow
 
 from .fakes import Table
 
@@ -22,49 +22,65 @@ def later(table, give, receive, seconds=25):
     return table.bot.update(TradeWindow(give, receive))
 
 
-class NewVehicles(unittest.TestCase):
-    def setUp(self):
-        self.table = Table(collect_vehicles=True)
-        self.table.bot.open("Ann", INVENTORY)
-
-    def test_an_offer_is_placed_but_ready_is_never_pressed(self):
-        step = self.table.settle({}, {"F-35I": 1})
+class Collecting(unittest.TestCase):
+    def test_a_new_vehicle_is_looked_for_without_a_wishlist(self):
+        table = Table(wishlist={}, collect_vehicles=True)
+        players = {"Ann": {"Jet": 1, "Rifle": 1}, "Bob": {"Wreck": 1}}
+        step = table.bot.choose(players, {**INVENTORY, "Tank": 4})
+        self.assertEqual((step.player, step.targets), ("Bob", ("Wreck",)))
+        step = table.bot.open("Bob", {**INVENTORY, "Tank": 4}, step.targets)
         self.assertIs(step.command, Command.PLACE)
-        offer = dict(step.give)
-        self.assertLessEqual(self.table.value(offer), 9000)
-        window = TradeWindow(offer, {"F-35I": 1})
-        step = self.table.settle(offer, {"F-35I": 1})
-        self.assertEqual((step.command, step.reason), ("wait", "user_ready"))
-        self.assertFalse(self.table.bot.confirm(step.revision, window))
-        for _ in range(10):
-            step = later(self.table, offer, {"F-35I": 1}, 61)
-            self.assertEqual((step.command, step.reason), ("wait", "user_ready"))
+        ready = table.settle(step.give, {"Wreck": 1})
+        self.assertIs(ready.command, Command.READY)
+        self.assertTrue(
+            table.bot.confirm(ready.revision, TradeWindow(step.give, {"Wreck": 1}))
+        )
 
-    def test_other_offers_never_repeat_and_never_lose(self):
-        seen = [dict(self.table.settle({}, {"F-35I": 1}).give)]
-        for _ in range(12):
-            step = self.table.bot.another_offer()
-            self.assertIs(step.command, Command.PLACE)
-            self.assertNotIn(step.give, seen)
-            self.assertLessEqual(self.table.value(step.give), 9000)
-            seen.append(dict(step.give))
-        step = self.table.settle(seen[-1], {"F-35I": 1})
-        self.assertIs(step.reason, Reason.USER_READY)
+    def test_the_wishlist_goes_first(self):
+        table = Table(wishlist={"Rifle": 1}, collect_vehicles=True)
+        table.site.items["rifle"]["community_price"] = "260"
+        players = {"Ann": {"Rifle": 1}, "Bob": {"F-35G": 1}}
+        self.assertEqual(table.bot.choose(players, INVENTORY).targets, ("Rifle",))
 
-    def test_the_last_offer_stays_when_there_is_no_other(self):
-        table = Table()
-        mine = {"Abrams": 1, "Heli": 1}
-        table.bot.open("Bob", mine, "F-35G")
-        step = table.bot.another_offer()
-        self.assertEqual((step.command, step.reason), ("wait", "no_more_offers"))
-        table.settle(mine, {})
-        step = table.settle(mine, {"F-35G": 1})
-        self.assertIs(step.command, Command.READY)
+    def test_the_last_copy_is_never_given(self):
+        for name in ("F-35I", "F-35G", "Wreck"):
+            table = Table(wishlist={}, collect_vehicles=True, protect_top=0)
+            table.bot.open("Ann", INVENTORY)
+            step = table.settle({}, {name: 1})
+            offers = [step.give] if step.command is Command.PLACE else []
+            while (step := table.bot.another_offer()).command is Command.PLACE:
+                offers.append(step.give)
+            for offer in offers:
+                for item, count in offer.items():
+                    self.assertLess(count, INVENTORY[item], offer)
 
-    def test_only_new_vehicles_count(self):
+    def test_the_last_copy_is_refused_even_if_you_put_it_in(self):
+        table = Table(wishlist={}, collect_vehicles=True)
+        table.bot.open("Ann", {**INVENTORY, "Tank": 4})
+        offer = table.settle({}, {"Wreck": 1}).give
+        table.settle(offer, {"Wreck": 1})
+        step = table.settle({"Truck": 3}, {"Wreck": 1})
+        self.assertEqual((step.command, step.reason), ("wait", "user_offer"))
+
+    def test_the_sections_are_chosen_separately(self):
+        for name, setting in (
+            ("Rifle", "collect_weapons"),
+            ("Wreck", "collect_vehicles"),
+        ):
+            for chosen in ("collect_weapons", "collect_vehicles"):
+                with self.subTest(name=name, chosen=chosen):
+                    table = Table(wishlist={}, **{chosen: True})
+                    table.site.items["rifle"]["community_price"] = "260"
+                    step = table.bot.choose({"Bob": {name: 1}}, INVENTORY)
+                    found = step.command is Command.REQUEST
+                    self.assertEqual(found, chosen == setting)
+
+    def test_only_new_items_count(self):
+        table = Table(collect_vehicles=True)
+        table.bot.open("Ann", INVENTORY)
         for name in ("Jet", "Rifle", "Dragon Skin", "Scrap"):
             with self.subTest(name=name):
-                step = self.table.settle({}, {name: 1})
+                step = table.settle({}, {name: 1})
                 self.assertIs(step.reason, Reason.WAITING_FOR_ITEM)
 
     def test_it_is_off_by_default(self):
@@ -73,14 +89,10 @@ class NewVehicles(unittest.TestCase):
         step = table.settle({}, {"F-35I": 1})
         self.assertIs(step.reason, Reason.WAITING_FOR_ITEM)
 
-    def test_it_needs_the_bot_to_place_items(self):
-        with self.assertRaises(ValueError):
-            BotSettings(collect_vehicles=True, auto_incoming=False)
-
 
 class Extras(unittest.TestCase):
     def start(self, inventory=INVENTORY, **settings):
-        table = Table(**settings)
+        table = Table(**{"pay_for_extras": True, **settings})
         offer = dict(table.bot.open("Bob", inventory, "F-35G").give)
         table.settle(offer, {})
         return table, offer
@@ -117,11 +129,15 @@ class Extras(unittest.TestCase):
         step = later(table, offer, {"F-35G": 1, "F-35I": 1}, 5)
         self.assertIs(step.reason, Reason.AWAITING_PARTNER)
 
-    def test_it_can_be_turned_off(self):
-        table, offer = self.start(pay_for_extras=False)
-        table.settle(offer, {"F-35I": 1})
-        step = later(table, offer, {"F-35I": 1})
-        self.assertIsNot(step.command, Command.PLACE)
+    def test_a_bonus_is_not_paid_for_by_default(self):
+        table = Table()
+        offer = dict(table.bot.open("Bob", INVENTORY, "F-35G").give)
+        table.settle(offer, {})
+        both = {"F-35G": 1, "Jet": 1}
+        self.assertIs(table.settle(offer, both).command, Command.READY)
+        for _ in range(4):
+            step = later(table, offer, both)
+            self.assertIs(step.reason, Reason.AWAITING_PARTNER)
 
 
 class Leaders(unittest.TestCase):

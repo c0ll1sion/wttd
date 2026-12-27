@@ -66,4 +66,8 @@ advise
 
 - A changed window is judged after `settle_time` seconds of quiet.
 - Any change cancels an earlier `ready`. `step.revision` tells the versions apart.
+- If you change your side by hand after the bot has filled it, the bot leaves it alone. It
+  presses ready if the trade is good as it stands, and otherwise waits with the reason
+  `user_offer`. [`another_offer`](another_offer.md) gives the side back to the bot.
+- A trade that keeps changing is declined after 5 minutes.
 - If it is not called for 30 seconds, the next [`choose`](choose.md) drops the trade.

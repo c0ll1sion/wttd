@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..enums import TimeRange
-from ..exceptions import AmbiguousItemError, ItemNotFoundError, WttdError
+from ..exceptions import (
+    AmbiguousItemError,
+    ApiError,
+    ItemNotFoundError,
+    WttdError,
+)
 from ..types import Item, PricePoint
 from ..utils import fold
 
@@ -17,8 +22,10 @@ if TYPE_CHECKING:
     from ..client import WttdClient
 
 PRICE_AGE = 3600.0
-_UNKNOWN_TTL = 600.0
+READY_PRICE_AGE = 60.0
+_UNKNOWN_TTL = 3600.0
 _HISTORY_TTL = 3600.0
+_FEW_NAMES = 8
 
 _log = logging.getLogger("wttd.prices")
 
@@ -62,6 +69,10 @@ class PriceBook:
         self._unknown: dict[str, tuple[float, list[str]]] = {}
         self._named: dict[str, set[str]] = {}
         self._histories: dict[str, tuple[float, list[PricePoint]]] = {}
+        self._browse_lock = threading.Lock()
+        self._browsed_at = float("-inf")
+        self._cursor: Item | None = None
+        self._seen: set[str] = set()
         self._load()
 
     def find(self, reference: str | Item, max_age: float) -> Item:
@@ -156,6 +167,9 @@ class PriceBook:
                 unknown = PriceBook(wttd).load(["BTR-80", "Money"], max_age=600)
                 print(unknown)
         """
+        names = list(names)
+        if len(self.missing(names, max_age)) > _FEW_NAMES:
+            self.load_all(max_age)
         unknown = []
         for name in names:
             try:
@@ -163,6 +177,117 @@ class PriceBook:
             except ItemNotFoundError:
                 unknown.append(name)
         return unknown
+
+    def load_all(self, max_age: float, seconds: float | None = None) -> bool:
+        """
+        Fetch the price list of the website, twenty items per request.
+
+        The whole list takes about twenty seconds. With ``seconds`` it is fetched
+        in parts: call it again until it returns ``True``. The very cheapest
+        items may be left out; :meth:`find` fetches them one by one.
+
+        :param max_age: Seconds after which the list is fetched again.
+        :param seconds: Return after about this long, finished or not.
+        :return: Whether the list is complete.
+        :raises WttdError: If the website cannot be asked.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import PriceBook, WttdClient
+
+            with WttdClient() as wttd:
+                prices = PriceBook(wttd)
+                while not prices.load_all(max_age=3600, seconds=2):
+                    print("still loading")
+        """
+        with self._browse_lock:
+            started = self._clock()
+            if started - self._browsed_at <= max_age:
+                return True
+            while self._browse():
+                if seconds is not None and self._clock() - started >= seconds:
+                    return False
+            self._browsed_at = self._clock()
+            return True
+
+    def cached(self, name: str) -> Item | None:
+        """
+        Get an item without asking the website.
+
+        :param name: Name or id.
+        :return: The item with its last known price, or ``None`` if it was never
+            fetched or the name is not unique.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import PriceBook, WttdClient
+
+            with WttdClient() as wttd:
+                prices = PriceBook(wttd)
+                prices.load(["BTR-80"], max_age=600)
+                print(prices.cached("BTR-80"))
+        """
+        key = fold(name)
+        with self._lock:
+            entry = self._items.get(key)
+            unique = len(self._named.get(key, ())) < 2
+            return entry[0] if entry and unique else None
+
+    def missing(self, names: Iterable[str], max_age: float) -> list[str]:
+        """
+        List the names that :meth:`find` would ask the website about.
+
+        :param names: Item names or ids.
+        :param max_age: Oldest acceptable age in seconds.
+        :return: Those of them without a fresh price.
+
+        **Usage**
+
+        .. code-block:: python
+
+            from wttd import PriceBook, WttdClient
+
+            with WttdClient() as wttd:
+                print(PriceBook(wttd).missing(["BTR-80"], max_age=600))
+        """
+        with self._lock:
+            now = self._clock()
+            return [name for name in names if not self._known(fold(name), now, max_age)]
+
+    def _known(self, key: str, now: float, max_age: float) -> bool:
+        if len(self._named.get(key, ())) > 1:
+            return True
+        entry = self._items.get(key)
+        if entry and now - entry[1] <= max_age:
+            return True
+        unknown = self._unknown.get(key)
+        return unknown is not None and now - unknown[0] <= _UNKNOWN_TTL
+
+    def _browse(self) -> bool:
+        cursor = self._cursor
+        try:
+            found = (
+                self._client.worth_at_most(cursor)
+                if cursor
+                else self._client.top_items()
+            )
+        except ApiError as error:
+            if error.status != 404:
+                raise
+            found = []
+        with self._lock:
+            self._store(found, READY_PRICE_AGE)
+        new = [i for i in found if i.value is not None and i.id not in self._seen]
+        if not new:
+            self._cursor, self._seen = None, set()
+            return False
+        self._seen.update(item.id for item in new)
+        self._cursor = min(new, key=lambda item: item.value or 0)
+        return True
 
     def history(self, item: Item) -> list[PricePoint]:
         """
@@ -197,8 +322,8 @@ class PriceBook:
         if len(ids) > 1:
             raise AmbiguousItemError(reference, sorted(ids))
 
-    def _store(self, items: list[Item]) -> None:
-        now = self._clock()
+    def _store(self, items: list[Item], age: float = 0.0) -> None:
+        now = self._clock() - age
         for item in items:
             self._named.setdefault(fold(item.name), set()).add(item.id)
             self._items[fold(item.name)] = self._items[fold(item.id)] = (item, now)

@@ -5,7 +5,7 @@ ready. It never touches the game: your script reports what it sees and does what
 answers.
 
 ```py
-TradeBot(prices: PriceBook, settings: BotSettings | None = None, *, log=None)
+TradeBot(prices: PriceBook, settings: BotSettings | None = None, *, log=None, memory=None)
 ```
 
 | Parameter | Type | Required | Description |
@@ -13,6 +13,7 @@ TradeBot(prices: PriceBook, settings: BotSettings | None = None, *, log=None)
 | `prices` | `PriceBook` | Yes | [Price cache](../prices/README.md) to judge with |
 | `settings` | `BotSettings` | No | [Settings](../settings.md). The defaults suit most traders |
 | `log` | callable | No | Gets a record of every request, offer, verdict and outcome. By default they go to the `wttd.trade` logger as JSON |
+| `memory` | path | No | JSON file that keeps cooldowns, refusals and losses between runs. Without it a restart forgets them |
 
 ## A whole trade
 
@@ -31,7 +32,7 @@ with WttdClient() as wttd:
     step = bot.choose(players, inventory)
     print(step.command, step.player, step.targets)
 
-    step = bot.open("Bob", inventory, target=step.targets[0])
+    step = bot.open("Bob", inventory, target=step.targets)
     print(step.command, step.give)
     mine = step.give
 
@@ -65,6 +66,7 @@ still wanted: {}
 | [`open`](open.md) | A trade window opened |
 | [`update`](update.md) | The window changed, and about twice a second |
 | [`another_offer`](another_offer.md) | The user or the other player wants a different offer |
+| [`offers`](offers.md) | The user wants to see several offers and pick one |
 | [`confirm`](confirm.md) | Right before pressing ready |
 | [`review`](review.md) | The user answered a question of the bot |
 | [`finish`](finish.md) | The trade went through |
@@ -75,7 +77,16 @@ still wanted: {}
 |---|---|
 | `trade_id` | Id of the open trade, or `None` |
 | `wishlist` | What is still wanted |
-| `session_loss` | Medals lost so far. Profits do not make up for them |
+| `session_loss` | Medals lost in the last 24 hours. Profits do not make up for them |
+
+## What to show
+
+Every step of an open trade has a [`view`](../types.md#tradeview): both sides with the price
+and the demand of every item, and the profit of the window as it is right now. Draw it
+after each answer, and it never disappears or shows an old number.
+
+`step.decision` is the verdict of the bot. It is `None` from a change of the window until the
+window is quiet and judged again.
 
 ## What your script does
 
@@ -83,7 +94,7 @@ still wanted: {}
 |---|---|
 | `request` | Send a trade request to `step.player` |
 | `place` | Make your side exactly `step.give` and `step.give_medals` |
-| `wait` | Nothing. Report the window again shortly. With the reason `user_ready` the trade is good and the user may press ready |
+| `wait` | Nothing. Report the window again shortly. |
 | `ready` | Call [`confirm`](confirm.md), and press ready only if it returns `True` |
 | `ask_user` | Ask the user and pass the answer to [`review`](review.md) |
 | `advise` | Show `step.options`. The user makes every move |

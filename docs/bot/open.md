@@ -6,7 +6,7 @@ Starts a trade when its window opens.
 bot.open(
     player: str,
     inventory: Mapping[str, int],
-    target: str | None = None,
+    target: str | Sequence[str] | None = None,
     *,
     medals: int = 0,
 ) -> Step
@@ -16,7 +16,7 @@ bot.open(
 |---|---|---|---|
 | `player` | `str` | Yes | Name of the other player |
 | `inventory` | mapping | Yes | Everything you own right now |
-| `target` | `str` | No | The item you asked for. Leave it out if they asked you |
+| `target` | `str` or names | No | What you asked for: `step.targets` of [`choose`](choose.md). Leave it out if they asked you |
 | `medals` | `int` | No | Medals you have |
 
 **Returns** a [`Step`](../types.md#step): `place` with your offer, `wait`, or `decline` if
@@ -62,5 +62,7 @@ wait waiting_for_item
 
 - If this player refused an offer for the item within the last hour, the new offer gives
   `raise_percent` more, if your rules allow it.
+- With the reason `loading_prices` the bot is still fetching prices. Go on with
+  [`update`](update.md); the offer follows.
 - Opening a trade with another player replaces the one that was open. The same player
   again answers `wait` with the reason `busy`.

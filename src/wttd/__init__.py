@@ -26,7 +26,9 @@ from .types import (
     Step,
     TradeResult,
     TradeRules,
+    TradeView,
     TradeWindow,
+    ViewItem,
     Wish,
 )
 from .utils import appraise, to_dict
@@ -58,10 +60,12 @@ __all__ = [
     "TradeBot",
     "TradeResult",
     "TradeRules",
+    "TradeView",
     "TradeWindow",
     "TransportError",
     "UnpricedItemError",
     "Verdict",
+    "ViewItem",
     "Wish",
     "WttdClient",
     "WttdError",

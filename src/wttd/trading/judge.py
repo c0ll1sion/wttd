@@ -162,8 +162,8 @@ def _assess(
 ) -> tuple[Decision, Reason | None]:
     given = appraise(giving) + give_medals
     received = appraise(counted, receive_medals)
-    give_demand = side_demand(giving, appraise([], give_medals))
-    receive_demand = side_demand(counted, appraise([], receive_medals))
+    give_demand = side_demand(giving)
+    receive_demand = side_demand(counted)
     base = rules.min_profit_percent
     with_demand = base + demand_adjustment(give_demand, receive_demand, rules)
     loses = _loses_for_a_wish(counted, rules)

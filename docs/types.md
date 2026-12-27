@@ -78,8 +78,29 @@ All of them are imported from `wttd`. Models cannot be changed after they are cr
 | `player` | `str` or `None` | The other player |
 | `targets` | tuple of `str` | Items the trade is about |
 | `give`, `give_medals` | mapping, `int` | What to place, for `place` |
-| `decision` | `Decision` or `None` | The judgement behind the step |
-| `options` | tuple of `Decision` | What you could give, best first, for `advise` |
+| `decision` | `Decision` or `None` | The judgement behind the step, `None` until a changed window is judged again |
+| `options` | tuple of `Decision` | What you could give, for `advise` and [`offers`](bot/offers.md) |
+| `view` | `TradeView` or `None` | What the window holds and is worth right now, while a trade is open |
+
+### TradeView
+
+| Field | Type | Description |
+|---|---|---|
+| `give`, `receive` | tuple of `ViewItem` | The items of each side |
+| `give_medals`, `receive_medals` | `int` | Medals on each side |
+| `trade` | `TradeResult` or `None` | Totals and profit at full prices, `None` while a price is not known |
+
+A decision counts junk as nothing, so its profit may be lower than the one here.
+
+### ViewItem
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | Name |
+| `quantity` | `int` | Copies in the window |
+| `value` | `float` or `None` | Price of one copy |
+| `demand` | `float` or `None` | Demand from 0 to 10 |
+| `total` | `float` or `None` | Price of all copies |
 
 ### TradeWindow
 
@@ -158,7 +179,8 @@ Of a step:
 | `settling` | The window has just changed |
 | `waiting_for_item` | The item is not in yet |
 | `awaiting_partner` | You are ready, they are not |
-| `user_ready` | The trade is good; pressing ready is up to you |
+| `user_offer` | You changed your side by hand, and as it stands the trade is no good |
+| `loading_prices` | Prices are being fetched; report again to go on |
 | `no_more_offers` | There is no other offer; the last one stays |
 | `awaiting_user` | The user has not answered yet |
 | `test_mode` | It would be accepted, but test mode is on |

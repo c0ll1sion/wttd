@@ -27,6 +27,7 @@ def skin(name, value, demand=3.0, rarity="Rare"):
     return item(name, value, demand, "skins", rarity)
 
 
+PLAIN = {"use_demand": False, "split_penalty_percent": 0}
 CATALOGUE = [
     item("F-35G", 5000, 5.4),
     item("F-35I", 9000),
@@ -64,9 +65,13 @@ class Site:
             raise TransportError("the site is down")
         if path == "/api/search":
             query = params["q"].strip().casefold()
+            if query.startswith("@"):
+                return self.cheaper(query[1:].rsplit(" ", 1)[0])
             hits = [v for k, v in self.items.items() if query in k]
             hits.sort(key=lambda v: v["name"].casefold() != query)
             return hits[:10]
+        if path == "/api/top-items":
+            return self.by_price()[:5]
         points = self.history.get(params["itemId"], [])
         now = datetime.now(UTC)
         return {
@@ -75,6 +80,18 @@ class Site:
                 for days, price in points
             ]
         }
+
+    def by_price(self):
+        priced = [
+            entry
+            for entry in self.items.values()
+            if entry["community_price"].replace(".", "").isdigit()
+        ]
+        return sorted(priced, key=lambda entry: -float(entry["community_price"]))
+
+    def cheaper(self, name):
+        most = float(self.items[name]["community_price"])
+        return [e for e in self.by_price() if float(e["community_price"]) <= most][:20]
 
     def client(self):
         client = WttdClient(min_interval=0, cache=False)

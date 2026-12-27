@@ -6,6 +6,7 @@ from .rules import TradeRules
 from .settings import BotSettings
 from .step import Step
 from .trade import TradeResult
+from .view import TradeView, ViewItem
 from .window import TRADE_SLOTS, TradeWindow
 from .wish import Wish
 
@@ -21,6 +22,8 @@ __all__ = [
     "Step",
     "TradeResult",
     "TradeRules",
+    "TradeView",
     "TradeWindow",
+    "ViewItem",
     "Wish",
 ]

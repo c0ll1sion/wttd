@@ -274,7 +274,7 @@ class Judging(unittest.TestCase):
         give, receive = {"Tank": 2}, {"Boat": 4, "Truck": 2}
         decision = client.decide_trade(give, receive)
         self.assertEqual(
-            (decision.action, decision.required_percent), (Action.ACCEPT, 0)
+            (decision.action, decision.required_percent), (Action.ACCEPT, 8)
         )
 
     def test_reserve_holds_in_a_verdict(self):

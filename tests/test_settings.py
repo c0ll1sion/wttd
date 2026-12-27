@@ -13,7 +13,7 @@ from wttd import (
     TradeRules,
 )
 
-from .fakes import CATALOGUE, Site, Table, item
+from .fakes import CATALOGUE, PLAIN, Site, Table, item
 
 ACCEPT, DECLINE, REVIEW = Action.ACCEPT, Action.DECLINE, Action.REVIEW
 INVENTORY = {"Abrams": 1, "Jet": 2, "Heli": 1, "Tank": 2, "Truck": 3, "Buggy": 5}
@@ -26,7 +26,8 @@ class Judging(unittest.TestCase):
         self.client = self.site.client()
 
     def check(self, give, receive, action, reason, **rules):
-        decision = self.client.decide_trade(give, receive, rules=TradeRules(**rules))
+        rules = TradeRules(**{**PLAIN, **rules})
+        decision = self.client.decide_trade(give, receive, rules=rules)
         self.assertEqual((decision.action, decision.reason), (action, reason))
         return decision
 
@@ -309,7 +310,7 @@ class Building(unittest.TestCase):
                 {"give": {"Tank": 1}, "receive": {"Truck": 2}, "settings": settings}
             )
 
-        self.assertEqual(judge({})["result"]["action"], "accept")
+        self.assertEqual(judge(PLAIN)["result"]["action"], "accept")
         careful = judge({"profile": "careful"})
         self.assertEqual(careful["result"]["action"], "decline")
         for wrong in ({"profile": "x"}, {"profile": []}, {"cls": 1}, {"rules": {}}):

@@ -138,7 +138,7 @@ Prints nothing until a price changes. Stop it with Ctrl+C.
 ## wttd auto
 
 ```bash
-wttd auto --prices prices.json --log trades.jsonl
+wttd auto --prices prices.json --memory memory.json --log trades.jsonl
 ```
 
 Reads one JSON request per line and answers each with one line. See
@@ -147,4 +147,5 @@ Reads one JSON request per line and answers each with one line. See
 | Option | Description |
 |---|---|
 | `--prices FILE` | Keeps prices between runs |
+| `--memory FILE` | Keeps cooldowns, refusals and losses between runs. Without it a restart forgets them |
 | `--log FILE` | Appends the trade log here instead of standard error |

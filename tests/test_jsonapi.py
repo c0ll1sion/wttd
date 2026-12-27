@@ -56,7 +56,7 @@ class Api(unittest.TestCase):
 
     def test_prices_can_be_loaded_ahead(self):
         answer = self.ask(op="load", names=["Jet", "No such thing"])
-        self.assertEqual(answer, {"unknown": ["No such thing"]})
+        self.assertEqual(answer, {"unknown": ["No such thing"], "done": True})
         asked = self.site.requests
         self.ask(give={"Jet": 1}, receive={"Jet": 1})
         self.assertEqual(self.site.requests, asked)

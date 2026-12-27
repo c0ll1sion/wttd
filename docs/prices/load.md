@@ -36,5 +36,5 @@ Check these names: ['F-35Z']
 
 ## Notes
 
-- Requests are at least a second apart, so 100 new names take over a minute and a half.
-  A price file keeps them for the next run.
+- For more than a few names it fetches the [whole list](load_all.md) first, which takes
+  about twenty seconds. A price file keeps the prices for the next run.

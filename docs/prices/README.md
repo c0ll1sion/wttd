@@ -29,6 +29,9 @@ with WttdClient() as wttd:
 |---|---|
 | [`find`](find.md) | Gets an item, from the cache if it is fresh enough |
 | [`load`](load.md) | Fetches many prices ahead of time |
+| [`load_all`](load_all.md) | Fetches the whole price list in a few requests |
+| [`cached`](cached.md) | Gets an item without asking the website |
+| [`missing`](missing.md) | Lists the names without a fresh price |
 | [`is_stale`](is_stale.md) | Tells whether a price is too old |
 | [`history`](history.md) | Gets the whole price history of an item |
 

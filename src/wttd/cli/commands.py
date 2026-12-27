@@ -103,9 +103,9 @@ def auto(client: WttdClient, args: argparse.Namespace) -> None:
 
     if args.log:
         with open(args.log, "a", encoding="utf-8") as file:
-            _answer(JsonApi(client, args.prices, log=_log_to(file)))
+            _answer(JsonApi(client, args.prices, args.memory, log=_log_to(file)))
     else:
-        _answer(JsonApi(client, args.prices, log=_log_to(sys.stderr)))
+        _answer(JsonApi(client, args.prices, args.memory, log=_log_to(sys.stderr)))
 
 
 def _log_to(file: TextIO) -> Callable[[dict[str, Any]], None]:

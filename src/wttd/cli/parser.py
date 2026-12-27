@@ -69,5 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     auto = add("auto", commands.auto, "answer JSON trade requests from standard input")
     auto.add_argument("--prices", metavar="FILE", help="keep prices in this file")
+    auto.add_argument(
+        "--memory", metavar="FILE", help="keep cooldowns and losses in this file"
+    )
     auto.add_argument("--log", metavar="FILE", help="append the trade log here")
     return parser

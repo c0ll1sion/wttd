@@ -6,7 +6,6 @@ from ..types import Item, PricePoint, TradeRules
 
 HUGE_WIN_PERCENT = 100.0
 
-_MEDAL_DEMAND = 10.0
 _SECTIONS = ("vehicle", "weapon", "skin")
 _VALUABLE_RARITIES = ("legendary", "mythic")
 _GOOD_SKIN = 150.0
@@ -25,6 +24,11 @@ def is_skin(item: Item) -> bool:
 def is_vehicle(item: Item) -> bool:
     """Whether an item is a vehicle."""
     return _section(item.type) == "vehicle"
+
+
+def is_weapon(item: Item) -> bool:
+    """Whether an item is a weapon."""
+    return _section(item.type) == "weapon"
 
 
 def is_item_id(name: str) -> bool:
@@ -131,14 +135,13 @@ def skin_padding(
     return solid * 100 < given * rules.vehicle_cover_percent
 
 
-def side_demand(offer: Sequence[tuple[Item, int]], medals_value: float) -> float | None:
+def side_demand(offer: Sequence[tuple[Item, int]]) -> float | None:
     """
-    Average demand of one side weighted by value, without unrated items.
+    Average demand of the items of one side weighted by value.
 
-    ``None`` if nothing on it is rated.
+    Unrated items and medals do not count; ``None`` if nothing else is there.
     """
-    total = medals_value
-    weighted = medals_value * _MEDAL_DEMAND
+    total = weighted = 0.0
     for item, quantity in offer:
         if not item.demand:
             continue

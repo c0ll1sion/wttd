@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 from ..enums import Command, Reason
 from .decision import Decision
+from .view import TradeView
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -33,16 +34,23 @@ class Step:
     player: str | None = None
     """The other player."""
     targets: tuple[str, ...] = ()
-    """Wishlist items the trade is about."""
+    """Items the trade is about."""
     give: Mapping[str, int] = field(default_factory=dict, hash=False)
     """Items to place, for :attr:`~wttd.Command.PLACE`."""
     give_medals: int = 0
     """Medals to place with them."""
     decision: Decision | None = None
     """
-    The judgement behind the step, if the window was judged. For
+    The judgement behind the step, ``None`` from a change of the window until it
+    is judged again. For :attr:`~wttd.Command.PLACE` it is about the offer to
+    place. For
     :attr:`~wttd.Command.ADVISE` it is about your side as it stands, or, with
     your side empty, why there are no options.
     """
     options: tuple[Decision, ...] = ()
-    """What you could give, best first, for :attr:`~wttd.Command.ADVISE`."""
+    """
+    What you could give, for :attr:`~wttd.Command.ADVISE` and
+    :meth:`~wttd.TradeBot.offers`.
+    """
+    view: TradeView | None = None
+    """What the window holds and is worth right now, while a trade is open."""

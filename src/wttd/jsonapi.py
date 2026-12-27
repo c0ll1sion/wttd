@@ -12,7 +12,7 @@ from .exceptions import (
 )
 from .trading import Judge, PriceBook, TradeBot
 from .trading.price_book import PRICE_AGE
-from .types import BotSettings, Decision, TradeWindow
+from .types import TRADE_SLOTS, BotSettings, Decision, TradeWindow
 from .utils import to_dict
 
 _WINDOW = {"give", "receive", "give_medals", "receive_medals"}
@@ -26,11 +26,12 @@ _FIELDS: dict[str, tuple[set[str], set[str]]] = {
         {"receive_medals", "settings", "tried", "medals"},
     ),
     "settings": ({"settings"}, set()),
-    "load": ({"names"}, {"max_age"}),
+    "load": (set(), {"names", "max_age"}),
     "choose": ({"players", "inventory"}, {"medals"}),
     "open": ({"player", "inventory"}, {"target", "medals"}),
     "update": ({"give", "receive"}, {"give_medals", "receive_medals", "trade_id"}),
-    "another_offer": (set(), {"trade_id"}),
+    "offers": (set(), {"trade_id"}),
+    "another_offer": (set(), {"option", "trade_id"}),
     "review": ({"trade_id", "revision", "accept"}, set()),
     "confirm": ({"trade_id", "revision", "give", "receive"}, _WINDOW),
     "finish": ({"inventory"}, {"trade_id"}),
@@ -40,6 +41,7 @@ _MAX_SIDE_NAMES = 50
 _MAX_INVENTORY_NAMES = 500
 _MAX_PLAYERS = 100
 _MAX_NAME_LENGTH = 100
+_LOAD_TIME = 2.0
 _ERROR_CODES: tuple[tuple[type[Exception], str], ...] = (
     (AmbiguousItemError, "ambiguous_item"),
     (ItemNotFoundError, "item_not_found"),
@@ -79,6 +81,8 @@ class JsonApi:
 
     :param client: Client used to fetch prices.
     :param prices_file: JSON file to keep prices in between runs.
+    :param memory_file: JSON file to keep cooldowns, refusals and losses in
+        between runs.
     :param log: Called with a record of every offer, verdict and outcome.
 
     **Usage**
@@ -97,12 +101,13 @@ class JsonApi:
         self,
         client: WttdClient,
         prices_file: str | os.PathLike[str] | None = None,
+        memory_file: str | os.PathLike[str] | None = None,
         *,
         log: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._prices = PriceBook(client, prices_file)
         self._settings = BotSettings()
-        self._bot = TradeBot(self._prices, log=log)
+        self._bot = TradeBot(self._prices, log=log, memory=memory_file)
 
     def handle(self, request: object) -> dict[str, Any]:
         """
@@ -189,14 +194,17 @@ class JsonApi:
             bot.configure(self._settings)
             return to_dict(self._settings)
         if op == "load":
+            age = _count(request.get("max_age", int(PRICE_AGE)), "max_age")
+            if "names" not in request:
+                done = self._prices.load_all(age, _LOAD_TIME)
+                return {"unknown": [], "done": done}
             names = request["names"]
             if not isinstance(names, list) or len(names) > _MAX_INVENTORY_NAMES:
                 raise ValueError(
                     f"names must be a list of at most {_MAX_INVENTORY_NAMES}"
                 )
-            age = _count(request.get("max_age", int(PRICE_AGE)), "max_age")
             wanted = [_text(name, "names") for name in names]
-            return {"unknown": self._prices.load(wanted, age)}
+            return {"unknown": self._prices.load(wanted, age), "done": True}
         if "trade_id" in request and request["trade_id"] != bot.trade_id:
             raise OutdatedTradeError("this trade is no longer open")
         if op == "choose":
@@ -215,16 +223,19 @@ class JsonApi:
                 bot.open(
                     _text(request["player"], "player"),
                     _inventory(request),
-                    None
-                    if request.get("target") is None
-                    else _text(request["target"], "target"),
+                    _targets(request.get("target")),
                     medals=_medals(request),
                 )
             )
         if op == "update":
             return to_dict(bot.update(_window(request)))
         if op == "another_offer":
-            return to_dict(bot.another_offer())
+            option = request.get("option")
+            return to_dict(
+                bot.another_offer(None if option is None else _count(option, "option"))
+            )
+        if op == "offers":
+            return to_dict(bot.offers())
         if op == "review":
             accept = request["accept"]
             if not isinstance(accept, bool):
@@ -266,6 +277,15 @@ def _text(value: object, field: str) -> str:
     if len(value) > _MAX_NAME_LENGTH:
         raise ValueError(f"{field} is too long")
     return value
+
+
+def _targets(value: object) -> list[str] | None:
+    if value is None:
+        return None
+    names = value if isinstance(value, list) else [value]
+    if not 0 < len(names) <= TRADE_SLOTS:
+        raise ValueError(f"target must be a name or a list of up to {TRADE_SLOTS}")
+    return [_text(name, "target") for name in names]
 
 
 def _count(value: object, field: str) -> int:

@@ -65,8 +65,9 @@ class TradeRules:
     """
     What you trade: what you want, what you never give or take, and how you pay.
 
-    Only ``wishlist`` needs setting. The defaults never trade at a loss, ignore
-    cheap extras and pay with as few items as possible. To pass these together
+    Only ``wishlist`` needs setting. The defaults never trade at a loss, ask
+    for more when you lose demand or get many small items, ignore cheap extras and
+    pay with as few items as possible. To pass these together
     with the settings of the bot, use :meth:`~wttd.BotSettings.create`.
 
     :param wishlist: Items you want, as ``{name: quantity}`` or ``{name: Wish}``.
@@ -164,10 +165,10 @@ class TradeRules:
     max_skin_percent: float = 25.0
     vehicle_cover_percent: float = 90.0
     min_vehicle_demand: float = 3.0
-    use_demand: bool = False
+    use_demand: bool = True
     demand_penalty_percent: float = 5.0
     demand_gain_discount_percent: float = 0.0
-    split_penalty_percent: float = 0.0
+    split_penalty_percent: float = 2.0
     accept_unrated: bool = True
     allow_loss: bool = False
     max_loss_percent: float = 5.0

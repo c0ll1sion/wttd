@@ -324,7 +324,7 @@ class Reviews(unittest.TestCase):
         table.settle(offer, {})
         table.clock.advance(3601)
         table.site.down = True
-        table.bot._trade.since = table.clock()
+        table.bot._trade.since = table.bot._trade.opened = table.clock()
         step = table.settle(offer, {"F-35G": 1})
         self.assertEqual(
             (step.command, step.reason), (Command.ASK_USER, Reason.STALE_PRICE)
